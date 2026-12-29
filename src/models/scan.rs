@@ -1,4 +1,6 @@
 use serde_json::Value;
+use sqlx::types::Json;
+use sqlx::FromRow;
 
 use crate::engine::gate_evaluator::{AnalyzedFileCoverage, IssueCounts};
 
@@ -54,4 +56,26 @@ impl NewFileCoverage {
 
 pub(crate) fn count_to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+/// A scan row returned by project list and history endpoints.
+#[derive(Debug, Clone, FromRow)]
+pub struct ScanSummaryRecord {
+    pub id: String,
+    pub branch: String,
+    pub commit_sha: String,
+    pub pull_request_id: Option<String>,
+    pub status: String,
+    pub coverage_percent: Option<f64>,
+    pub total_lines: Option<i32>,
+    pub covered_lines: Option<i32>,
+    pub issue_counts: Json<IssueCounts>,
+    pub has_diff: bool,
+    pub new_coverage_percent: Option<f64>,
+    pub new_lines_total: Option<i32>,
+    pub new_lines_covered: Option<i32>,
+    pub new_issue_counts: Option<Json<IssueCounts>>,
+    pub quality_gate_id: Option<String>,
+    pub quality_gate_snapshot: Option<Json<Value>>,
+    pub created_at: String,
 }

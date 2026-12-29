@@ -1,4 +1,5 @@
 use anyhow::Context;
+use ferrumq::api::auth::AdminAuth;
 use ferrumq::build_router;
 use ferrumq::config::Config;
 use ferrumq::db::Database;
@@ -26,10 +27,22 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to run database migrations")?;
     tracing::info!("database ready");
 
+    let admin_auth = AdminAuth::from_parts(
+        config.admin_user.as_deref(),
+        config.admin_password.as_deref(),
+    )
+    .context("invalid admin authentication configuration")?;
+    if admin_auth.is_none() {
+        tracing::warn!(
+            "FERRUMQ_ADMIN_USER and FERRUMQ_ADMIN_PASSWORD are not set; the admin API will be disabled"
+        );
+    }
+
     let addr = config.bind_addr();
     let state = AppState {
         db: database,
         ingest_token: config.ingest_token,
+        admin_auth,
     };
     let listener = TcpListener::bind(addr)
         .await

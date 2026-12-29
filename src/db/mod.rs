@@ -22,6 +22,8 @@ use crate::models::project::ProjectRecord;
 use crate::models::quality_gate::QualityGateRecord;
 use crate::models::scan::{count_to_i32, NewFileCoverage, NewScan};
 
+pub mod admin;
+
 #[derive(Clone)]
 pub struct Database {
     pool: DbPool,

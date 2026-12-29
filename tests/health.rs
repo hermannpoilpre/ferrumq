@@ -13,6 +13,7 @@ async fn test_app() -> axum::Router {
     build_router(AppState {
         db: database,
         ingest_token: None,
+        admin_auth: None,
     })
 }
 

@@ -399,6 +399,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "axum",
+ "base64",
  "globset",
  "hex",
  "mime_guess",
