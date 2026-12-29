@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 
 ## Docker
 
-L’image multi-étages construit le frontend avec `node:22-alpine`, compile le binaire statique Rust avec les assets embarqués, puis produit une image finale `scratch` minimale.
+L’image multi-étages construit le frontend avec `node:22-alpine`, compile le binaire statique Rust avec les assets embarqués, puis produit une image finale `scratch` minimale. Le conteneur s’exécute avec l’UID/GID `65532` et conserve sa base SQLite dans le volume `/data`.
 
 ```bash
 docker build -t ferrumq:local .
@@ -64,5 +64,7 @@ docker run --rm -p 8080:8080 \
   -e FERRUMQ_INGEST_TOKEN=ci-secret-token \
   ferrumq:local
 ```
+
+Avec un volume nommé, Docker reprend les permissions du répertoire `/data` lors de son initialisation. Pour un bind mount sur un hôte Linux, rendre le répertoire accessible à l’UID/GID `65532` avant le démarrage, par exemple avec `chown 65532:65532 ./ferrumq-data`.
 
 L’image expose `/` pour l’interface, `/health` pour le contrôle de santé et `/api/v1/*` pour l’API.
