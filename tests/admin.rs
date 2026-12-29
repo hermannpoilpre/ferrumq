@@ -54,6 +54,7 @@ impl TestApp {
             db: database,
             ingest_token: Some(INGEST_TOKEN.to_string()),
             admin_auth,
+            scm: None,
         });
         Self {
             router,

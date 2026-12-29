@@ -22,6 +22,8 @@ pub enum AppError {
     PayloadTooLarge(String),
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
+    #[error("bad gateway: {0}")]
+    BadGateway(String),
     #[error("configuration error: {0}")]
     Config(String),
     #[error(transparent)]
@@ -40,6 +42,7 @@ impl AppError {
             AppError::ServiceUnavailable(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
             }
+            AppError::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
             AppError::Config(_) => (StatusCode::INTERNAL_SERVER_ERROR, "configuration_error"),
             AppError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         }
@@ -53,6 +56,7 @@ impl IntoResponse for AppError {
             // Never leak internal error details (database errors, paths, ...).
             StatusCode::INTERNAL_SERVER_ERROR => "internal server error".to_string(),
             StatusCode::SERVICE_UNAVAILABLE => "service unavailable".to_string(),
+            StatusCode::BAD_GATEWAY => "bad gateway".to_string(),
             _ => self.to_string(),
         };
 
@@ -127,6 +131,11 @@ mod tests {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
             ),
+            (
+                AppError::BadGateway("x".into()),
+                StatusCode::BAD_GATEWAY,
+                "bad_gateway",
+            ),
         ];
 
         for (error, expected_status, expected_code) in cases {
@@ -151,6 +160,15 @@ mod tests {
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["error"]["code"], "service_unavailable");
         assert_eq!(body["error"]["message"], "service unavailable");
+    }
+
+    #[tokio::test]
+    async fn bad_gateway_uses_a_generic_message() {
+        let (status, body) = error_body(AppError::BadGateway("upstream token leaked".into())).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body["error"]["code"], "bad_gateway");
+        assert_eq!(body["error"]["message"], "bad gateway");
+        assert!(!body.to_string().contains("leaked"));
     }
 
     #[tokio::test]

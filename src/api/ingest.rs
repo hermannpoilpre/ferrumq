@@ -15,6 +15,7 @@ use crate::engine::gate_evaluator::{GateStatus, IssueCounts};
 use crate::engine::glob_matcher::GlobMatcher;
 use crate::engine::sarif_parser::parse_sarif;
 use crate::error::AppError;
+use crate::scm::{normalize_project_path, ScmProvider};
 
 #[derive(Default)]
 struct RawFields {
@@ -24,11 +25,48 @@ struct RawFields {
     commit_sha: Option<String>,
     default_branch: Option<String>,
     pull_request_id: Option<String>,
+    scm_project_path: Option<String>,
     diff: Option<String>,
     sarif: Vec<String>,
     coverage: Vec<String>,
     analysis_exclusions: Option<String>,
     coverage_exclusions: Option<String>,
+}
+
+/// Validated ingest fields before the unified diff is parsed.
+struct PreparedIngest {
+    project_slug: String,
+    project_name: String,
+    branch: String,
+    commit_sha: String,
+    default_branch: String,
+    default_branch_explicit: bool,
+    pull_request_id: Option<String>,
+    scm_project_path: Option<String>,
+    diff_patch: Option<String>,
+    issues: Vec<crate::engine::sarif_parser::SarifIssue>,
+    coverages: Vec<crate::engine::coverage_parser::FileCoverage>,
+    analysis_exclusions_override: Option<Vec<String>>,
+    coverage_exclusions_override: Option<Vec<String>>,
+}
+
+impl PreparedIngest {
+    fn into_input(self, diff_patch: Option<&str>) -> IngestInput {
+        IngestInput {
+            project_slug: self.project_slug,
+            project_name: self.project_name,
+            default_branch: self.default_branch,
+            branch: self.branch,
+            commit_sha: self.commit_sha,
+            pull_request_id: self.pull_request_id,
+            scm_project_path: self.scm_project_path,
+            diff: parse_unified_diff(diff_patch.unwrap_or_default()),
+            issues: self.issues,
+            coverages: self.coverages,
+            analysis_exclusions_override: self.analysis_exclusions_override,
+            coverage_exclusions_override: self.coverage_exclusions_override,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -93,7 +131,14 @@ pub async fn ingest_scan(
     let mut multipart = multipart
         .map_err(|_| AppError::BadRequest("invalid multipart/form-data request".to_string()))?;
     let fields = read_fields(&mut multipart).await?;
-    let input = build_ingest_input(fields)?;
+    let mut prepared =
+        validate_ingest_fields(fields, state.scm.as_ref().map(|client| client.provider()))?;
+
+    let diff_patch = match prepared.diff_patch.take() {
+        Some(patch) => Some(patch),
+        None => resolve_automatic_diff(&state, &prepared).await?,
+    };
+    let input = prepared.into_input(diff_patch.as_deref());
     let outcome = state.db.ingest_scan(input).await?;
 
     Ok((
@@ -119,6 +164,7 @@ async fn read_fields(multipart: &mut Multipart) -> Result<RawFields, AppError> {
                 | "commitSha"
                 | "defaultBranch"
                 | "pullRequestId"
+                | "scmProjectPath"
                 | "analysisExclusions"
                 | "coverageExclusions"
         );
@@ -131,6 +177,7 @@ async fn read_fields(multipart: &mut Multipart) -> Result<RawFields, AppError> {
                 "commitSha" => set_once(&mut fields.commit_sha, &name, value)?,
                 "defaultBranch" => set_once(&mut fields.default_branch, &name, value)?,
                 "pullRequestId" => set_once(&mut fields.pull_request_id, &name, value)?,
+                "scmProjectPath" => set_once(&mut fields.scm_project_path, &name, value)?,
                 "analysisExclusions" => set_once(&mut fields.analysis_exclusions, &name, value)?,
                 "coverageExclusions" => set_once(&mut fields.coverage_exclusions, &name, value)?,
                 _ => unreachable!("scalar field match is exhaustive"),
@@ -179,17 +226,26 @@ fn multipart_error(error: MultipartError) -> AppError {
     }
 }
 
-fn build_ingest_input(fields: RawFields) -> Result<IngestInput, AppError> {
+fn validate_ingest_fields(
+    fields: RawFields,
+    provider: Option<ScmProvider>,
+) -> Result<PreparedIngest, AppError> {
     let project_slug = required_text(fields.project_slug, "projectSlug", 255)?;
     let project_name = optional_text(fields.project_name, "projectName", 255)?
         .unwrap_or_else(|| project_slug.clone());
     let branch = required_text(fields.branch, "branch", 255)?;
     let commit_sha = parse_commit_sha(fields.commit_sha)?;
-    let default_branch = optional_text(fields.default_branch, "defaultBranch", 255)?
-        .unwrap_or_else(|| "main".to_string());
+    let explicit_default_branch = optional_text(fields.default_branch, "defaultBranch", 255)?;
+    let default_branch_explicit = explicit_default_branch.is_some();
+    let default_branch = explicit_default_branch.unwrap_or_else(|| "main".to_string());
     let pull_request_id = optional_text(fields.pull_request_id, "pullRequestId", 255)?;
-
-    let diff = parse_unified_diff(fields.diff.as_deref().unwrap_or_default());
+    let scm_project_path = optional_text(fields.scm_project_path, "scmProjectPath", 255)?
+        .map(|path| {
+            normalize_project_path(provider, &path).map_err(|error| {
+                AppError::BadRequest(format!("field `scmProjectPath` is invalid: {error}"))
+            })
+        })
+        .transpose()?;
 
     let mut issues = Vec::new();
     for (index, document) in fields.sarif.iter().enumerate() {
@@ -223,19 +279,108 @@ fn build_ingest_input(fields: RawFields) -> Result<IngestInput, AppError> {
         validate_patterns("coverageExclusions", patterns)?;
     }
 
-    Ok(IngestInput {
+    Ok(PreparedIngest {
         project_slug,
         project_name,
-        default_branch,
         branch,
         commit_sha,
+        default_branch,
+        default_branch_explicit,
         pull_request_id,
-        diff,
+        scm_project_path,
+        diff_patch: fields.diff,
         issues,
         coverages,
         analysis_exclusions_override,
         coverage_exclusions_override,
     })
+}
+
+/// Resolves a missing diff from the configured forge.
+///
+/// Pull requests compare the default branch merge-base with the scanned
+/// commit. Other branches compare the commit of the previous scan on the same
+/// branch with the current commit.
+async fn resolve_automatic_diff(
+    state: &AppState,
+    prepared: &PreparedIngest,
+) -> Result<Option<String>, AppError> {
+    let Some(scm) = state.scm.as_ref() else {
+        return Ok(None);
+    };
+
+    let project = state
+        .db
+        .get_project_by_slug(&prepared.project_slug)
+        .await
+        .map_err(AppError::Internal)?;
+    let project_path = project
+        .as_ref()
+        .and_then(|project| project.scm_project_path.clone())
+        .or_else(|| prepared.scm_project_path.clone());
+    let Some(project_path) = project_path else {
+        tracing::debug!(
+            project = %prepared.project_slug,
+            "project has no SCM path; skipping automatic diff resolution"
+        );
+        return Ok(None);
+    };
+
+    let (base_ref, head_ref) = if prepared.pull_request_id.is_some() {
+        let base = if let Some(project) = project.as_ref() {
+            project.default_branch.clone()
+        } else if prepared.default_branch_explicit {
+            prepared.default_branch.clone()
+        } else {
+            return Err(AppError::BadRequest(
+                "pull request target branch is unknown: provide `defaultBranch` when creating the project or include an explicit `diff`"
+                    .to_string(),
+            ));
+        };
+        if base == prepared.commit_sha {
+            return Ok(None);
+        }
+        (base, prepared.commit_sha.clone())
+    } else {
+        let Some(project) = project.as_ref() else {
+            return Ok(None);
+        };
+        let Some(previous_commit) = state
+            .db
+            .latest_scan_commit_for_branch(&project.id, &prepared.branch)
+            .await
+            .map_err(AppError::Internal)?
+        else {
+            return Ok(None);
+        };
+        if previous_commit == prepared.commit_sha {
+            return Ok(None);
+        }
+        (previous_commit, prepared.commit_sha.clone())
+    };
+
+    let diff = scm
+        .compare(&project_path, &base_ref, &head_ref)
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                project = %prepared.project_slug,
+                %project_path,
+                %base_ref,
+                %head_ref,
+                %error,
+                "automatic SCM diff resolution failed"
+            );
+            AppError::BadGateway(error.to_string())
+        })?;
+
+    tracing::info!(
+        project = %prepared.project_slug,
+        %base_ref,
+        %head_ref,
+        "resolved unified diff from SCM"
+    );
+    Ok(Some(diff))
 }
 
 fn required_text(value: Option<String>, field: &str, max_chars: usize) -> Result<String, AppError> {

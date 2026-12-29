@@ -6,6 +6,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod models;
+pub mod scm;
 
 pub use api::AppState;
 

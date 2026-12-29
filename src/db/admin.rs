@@ -119,6 +119,7 @@ pub struct ScanHistoryFilter {
 /// Target values for a project settings update.
 #[derive(Debug, Clone)]
 pub struct ProjectSettingsValues {
+    pub scm_project_path: Option<String>,
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Option<Json<Vec<String>>>,
     pub coverage_exclusions: Option<Json<Vec<String>>>,
@@ -551,7 +552,7 @@ impl Database {
         }
     }
 
-    /// Replaces a project's quality gate and exclusion settings.
+    /// Replaces a project's SCM, quality gate and exclusion settings.
     pub async fn update_project_settings(
         &self,
         slug: &str,
@@ -560,9 +561,10 @@ impl Database {
         let updated = match &self.pool {
             DbPool::Sqlite(pool) => {
                 sqlx::query(
-                    "UPDATE projects SET quality_gate_id = ?, analysis_exclusions = ?, \
-                 coverage_exclusions = ? WHERE slug = ?",
+                    "UPDATE projects SET scm_project_path = ?, quality_gate_id = ?, \
+                 analysis_exclusions = ?, coverage_exclusions = ? WHERE slug = ?",
                 )
+                .bind(values.scm_project_path.as_deref())
                 .bind(values.quality_gate_id.as_deref())
                 .bind(values.analysis_exclusions.as_ref())
                 .bind(values.coverage_exclusions.as_ref())
@@ -575,9 +577,10 @@ impl Database {
             }
             DbPool::Postgres(pool) => {
                 sqlx::query(
-                    "UPDATE projects SET quality_gate_id = $1, analysis_exclusions = $2, \
-                 coverage_exclusions = $3 WHERE slug = $4",
+                    "UPDATE projects SET scm_project_path = $1, quality_gate_id = $2, \
+                 analysis_exclusions = $3, coverage_exclusions = $4 WHERE slug = $5",
                 )
+                .bind(values.scm_project_path.as_deref())
                 .bind(values.quality_gate_id.as_deref())
                 .bind(values.analysis_exclusions.as_ref())
                 .bind(values.coverage_exclusions.as_ref())

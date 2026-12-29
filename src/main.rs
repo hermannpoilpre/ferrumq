@@ -3,6 +3,7 @@ use ferrumq::api::auth::AdminAuth;
 use ferrumq::build_router;
 use ferrumq::config::Config;
 use ferrumq::db::Database;
+use ferrumq::scm::ScmClient;
 use ferrumq::AppState;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -38,11 +39,23 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    let scm = ScmClient::from_config(&config).context("invalid SCM configuration")?;
+    match scm.as_ref() {
+        Some(client) => tracing::info!(
+            provider = %client.provider(),
+            "SCM provider configured"
+        ),
+        None => tracing::info!(
+            "no SCM provider configured; automatic diff resolution and source inspection are disabled"
+        ),
+    }
+
     let addr = config.bind_addr();
     let state = AppState {
         db: database,
         ingest_token: config.ingest_token,
         admin_auth,
+        scm,
     };
     let listener = TcpListener::bind(addr)
         .await

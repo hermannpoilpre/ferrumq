@@ -4,6 +4,7 @@ pub mod auth;
 pub mod ingest;
 pub mod projects;
 pub mod quality_gates;
+pub mod source;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::DefaultBodyLimit;
@@ -14,6 +15,7 @@ use axum::{Json, Router};
 use crate::api::auth::AdminAuth;
 use crate::db::Database;
 use crate::error::AppError;
+use crate::scm::ScmClient;
 
 /// Maximum accepted multipart body size for CI ingestion (64 MiB).
 pub const MAX_INGEST_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -24,6 +26,7 @@ pub struct AppState {
     pub db: Database,
     pub ingest_token: Option<String>,
     pub admin_auth: Option<AdminAuth>,
+    pub scm: Option<ScmClient>,
 }
 
 /// Builds the `/api/v1` router.
@@ -43,6 +46,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/projects", get(projects::list_projects))
         .route("/api/v1/projects/{slug}", get(projects::get_project))
+        .route("/api/v1/source", get(source::get_source))
         .route(
             "/api/v1/admin/projects/{slug}",
             patch(projects::update_project).delete(projects::delete_project),

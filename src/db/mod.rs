@@ -23,6 +23,7 @@ use crate::models::quality_gate::QualityGateRecord;
 use crate::models::scan::{count_to_i32, NewFileCoverage, NewScan};
 
 pub mod admin;
+pub mod scm;
 
 #[derive(Clone)]
 pub struct Database {
@@ -44,6 +45,7 @@ pub struct IngestInput {
     pub branch: String,
     pub commit_sha: String,
     pub pull_request_id: Option<String>,
+    pub scm_project_path: Option<String>,
     pub diff: HashMap<String, HashSet<u32>>,
     pub issues: Vec<SarifIssue>,
     pub coverages: Vec<FileCoverage>,
@@ -142,6 +144,7 @@ impl Database {
             branch,
             commit_sha,
             pull_request_id,
+            scm_project_path,
             diff,
             issues,
             coverages,
@@ -156,6 +159,7 @@ impl Database {
                 &project_slug,
                 &project_name,
                 &default_branch,
+                scm_project_path.as_deref(),
             )
             .await?;
         let gate_record = tx
@@ -256,10 +260,11 @@ impl DbTransaction {
         slug: &str,
         name: &str,
         default_branch: &str,
+        scm_project_path: Option<&str>,
     ) -> anyhow::Result<ProjectRecord> {
         match self {
             DbTransaction::Sqlite(tx) => {
-                if let Some(project) = sqlx::query_as::<_, ProjectRecord>(
+                if let Some(mut project) = sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
                      analysis_exclusions, coverage_exclusions FROM projects WHERE slug = ?",
                 )
@@ -268,6 +273,17 @@ impl DbTransaction {
                 .await
                 .context("failed to look up project")?
                 {
+                    if project.scm_project_path.is_none() {
+                        if let Some(path) = scm_project_path {
+                            sqlx::query("UPDATE projects SET scm_project_path = ? WHERE id = ?")
+                                .bind(path)
+                                .bind(&project.id)
+                                .execute(&mut **tx)
+                                .await
+                                .context("failed to store project SCM path")?;
+                            project.scm_project_path = Some(path.to_string());
+                        }
+                    }
                     return Ok(project);
                 }
 
@@ -282,13 +298,14 @@ impl DbTransaction {
                     default_gate_id.ok_or_else(|| anyhow!("no default quality gate configured"))?;
 
                 sqlx::query(
-                    "INSERT INTO projects (id, slug, name, default_branch, quality_gate_id) \
-                     VALUES (?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING",
+                    "INSERT INTO projects (id, slug, name, default_branch, scm_project_path, \
+                     quality_gate_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING",
                 )
                 .bind(new_project_id)
                 .bind(slug)
                 .bind(name)
                 .bind(default_branch)
+                .bind(scm_project_path)
                 .bind(&default_gate_id)
                 .execute(&mut **tx)
                 .await
@@ -304,7 +321,7 @@ impl DbTransaction {
                 .context("failed to load project after creation")
             }
             DbTransaction::Postgres(tx) => {
-                if let Some(project) = sqlx::query_as::<_, ProjectRecord>(
+                if let Some(mut project) = sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
                      analysis_exclusions, coverage_exclusions FROM projects WHERE slug = $1",
                 )
@@ -313,6 +330,17 @@ impl DbTransaction {
                 .await
                 .context("failed to look up project")?
                 {
+                    if project.scm_project_path.is_none() {
+                        if let Some(path) = scm_project_path {
+                            sqlx::query("UPDATE projects SET scm_project_path = $1 WHERE id = $2")
+                                .bind(path)
+                                .bind(&project.id)
+                                .execute(&mut **tx)
+                                .await
+                                .context("failed to store project SCM path")?;
+                            project.scm_project_path = Some(path.to_string());
+                        }
+                    }
                     return Ok(project);
                 }
 
@@ -327,13 +355,14 @@ impl DbTransaction {
                     default_gate_id.ok_or_else(|| anyhow!("no default quality gate configured"))?;
 
                 sqlx::query(
-                    "INSERT INTO projects (id, slug, name, default_branch, quality_gate_id) \
-                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (slug) DO NOTHING",
+                    "INSERT INTO projects (id, slug, name, default_branch, scm_project_path, \
+                     quality_gate_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (slug) DO NOTHING",
                 )
                 .bind(new_project_id)
                 .bind(slug)
                 .bind(name)
                 .bind(default_branch)
+                .bind(scm_project_path)
                 .bind(&default_gate_id)
                 .execute(&mut **tx)
                 .await

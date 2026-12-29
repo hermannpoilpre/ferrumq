@@ -14,6 +14,10 @@ pub enum ConfigError {
     InvalidPort(String),
     #[error("invalid FERRUMQ_SCM_TYPE value `{0}`: expected one of gitlab, github, gitea")]
     InvalidScmType(String),
+    #[error("FERRUMQ_SCM_URL is required when FERRUMQ_SCM_TYPE is set")]
+    MissingScmUrl,
+    #[error("invalid FERRUMQ_SCM_URL value `{0}`: expected an absolute http(s) URL without credentials, query or fragment")]
+    InvalidScmUrl(String),
 }
 
 /// Runtime configuration loaded from `FERRUMQ_*` environment variables.
@@ -78,13 +82,20 @@ impl Config {
             }
             None => None,
         };
+        let scm_url = read(get("FERRUMQ_SCM_URL"));
+        if let Some(url) = scm_url.as_deref() {
+            validate_scm_url(url)?;
+        }
+        if scm_type.is_some() && scm_url.is_none() {
+            return Err(ConfigError::MissingScmUrl);
+        }
 
         Ok(Self {
             database_url,
             ingest_token,
             port,
             scm_type,
-            scm_url: read(get("FERRUMQ_SCM_URL")),
+            scm_url,
             scm_token: read(get("FERRUMQ_SCM_TOKEN")),
             admin_user: read(get("FERRUMQ_ADMIN_USER")),
             // Passwords may legitimately contain leading or trailing spaces.
@@ -102,6 +113,20 @@ fn read(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+fn validate_scm_url(raw: &str) -> Result<(), ConfigError> {
+    let url = reqwest::Url::parse(raw).map_err(|_| ConfigError::InvalidScmUrl(raw.to_string()))?;
+    let invalid = !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some();
+    if invalid {
+        return Err(ConfigError::InvalidScmUrl(raw.to_string()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -171,7 +196,11 @@ mod tests {
             ("gitea", "gitea"),
             ("gitlab", "gitlab"),
         ] {
-            let config = config_from(&[("FERRUMQ_SCM_TYPE", raw)]).expect("supported SCM type");
+            let config = config_from(&[
+                ("FERRUMQ_SCM_TYPE", raw),
+                ("FERRUMQ_SCM_URL", "https://git.example.com"),
+            ])
+            .expect("supported SCM type");
             assert_eq!(config.scm_type.as_deref(), Some(expected));
         }
     }
@@ -188,6 +217,26 @@ mod tests {
     fn rejects_unknown_scm_type() {
         let error = config_from(&[("FERRUMQ_SCM_TYPE", "bitbucket")]).unwrap_err();
         assert_eq!(error, ConfigError::InvalidScmType("bitbucket".to_string()));
+    }
+
+    #[test]
+    fn requires_scm_url_when_scm_type_is_set() {
+        let error = config_from(&[("FERRUMQ_SCM_TYPE", "gitlab")]).unwrap_err();
+        assert_eq!(error, ConfigError::MissingScmUrl);
+    }
+
+    #[test]
+    fn rejects_invalid_scm_urls() {
+        for raw in [
+            "not-a-url",
+            "ftp://gitlab.example.com",
+            "https://user:pass@gitlab.example.com",
+            "https://gitlab.example.com?token=secret",
+            "https://gitlab.example.com#fragment",
+        ] {
+            let error = config_from(&[("FERRUMQ_SCM_URL", raw)]).unwrap_err();
+            assert_eq!(error, ConfigError::InvalidScmUrl(raw.to_string()));
+        }
     }
 
     #[test]

@@ -62,6 +62,7 @@ impl TestApp {
             db: database,
             ingest_token: token.map(str::to_owned),
             admin_auth: None,
+            scm: None,
         });
         Self {
             router,

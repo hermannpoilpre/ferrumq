@@ -15,6 +15,7 @@ use crate::engine::glob_matcher::GlobMatcher;
 use crate::error::AppError;
 use crate::models::project::ProjectRecord;
 use crate::models::scan::ScanSummaryRecord;
+use crate::scm::normalize_project_path;
 
 const DEFAULT_SCAN_HISTORY_LIMIT: i64 = 50;
 const MAX_SCAN_HISTORY_LIMIT: i64 = 200;
@@ -175,6 +176,7 @@ fn non_blank(value: Option<String>) -> Option<String> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProjectPayload {
+    pub scm_project_path: Option<String>,
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Option<Vec<String>>,
     pub coverage_exclusions: Option<Vec<String>>,
@@ -283,6 +285,19 @@ pub async fn update_project(
         .map_err(AppError::Internal)?
         .ok_or_else(|| AppError::NotFound(format!("project {slug}")))?;
 
+    let scm_project_path = match payload.scm_project_path {
+        Some(raw) => match non_blank(Some(raw)) {
+            None => None,
+            Some(path) => Some(
+                normalize_project_path(state.scm.as_ref().map(|client| client.provider()), &path)
+                    .map_err(|error| {
+                    AppError::BadRequest(format!("field `scmProjectPath` is invalid: {error}"))
+                })?,
+            ),
+        },
+        None => project.scm_project_path.clone(),
+    };
+
     let quality_gate_id = match payload.quality_gate_id {
         Some(raw) => match non_blank(Some(raw)) {
             None => Some(
@@ -327,6 +342,7 @@ pub async fn update_project(
         .update_project_settings(
             &slug,
             &ProjectSettingsValues {
+                scm_project_path,
                 quality_gate_id,
                 analysis_exclusions,
                 coverage_exclusions,
