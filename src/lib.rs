@@ -7,6 +7,7 @@ pub mod engine;
 pub mod error;
 pub mod models;
 pub mod scm;
+pub mod web;
 
 pub use api::AppState;
 
@@ -20,6 +21,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .merge(api::routes())
+        .fallback(web::spa_fallback)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
