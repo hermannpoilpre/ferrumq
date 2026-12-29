@@ -58,6 +58,18 @@ pub(crate) fn count_to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
+/// A persisted per-file coverage row returned by the scan detail endpoint.
+#[derive(Debug, Clone, FromRow)]
+pub struct FileCoverageRecord {
+    pub id: String,
+    pub file_path: String,
+    pub lines_found: i32,
+    pub lines_hit: i32,
+    pub uncovered_lines: Option<Json<Vec<u32>>>,
+    pub new_lines_found: Option<i32>,
+    pub new_lines_hit: Option<i32>,
+}
+
 /// A scan row returned by project list and history endpoints.
 #[derive(Debug, Clone, FromRow)]
 pub struct ScanSummaryRecord {

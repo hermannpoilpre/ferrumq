@@ -130,26 +130,7 @@ async fn admin(
     send(app, admin_request(method, uri, body)).await
 }
 
-async fn ingest_scan(
-    app: &TestApp,
-    slug: &str,
-    branch: &str,
-    sha: &str,
-    default_branch: Option<&str>,
-    pull_request_id: Option<&str>,
-) -> (StatusCode, Value) {
-    let mut fields = vec![
-        ("projectSlug", slug.to_string()),
-        ("branch", branch.to_string()),
-        ("commitSha", sha.to_string()),
-    ];
-    if let Some(default_branch) = default_branch {
-        fields.push(("defaultBranch", default_branch.to_string()));
-    }
-    if let Some(pull_request_id) = pull_request_id {
-        fields.push(("pullRequestId", pull_request_id.to_string()));
-    }
-
+async fn ingest_fields(app: &TestApp, fields: &[(&str, &str)]) -> (StatusCode, Value) {
     let mut body = String::new();
     for (name, value) in fields {
         body.push_str(&format!("--{BOUNDARY}\r\n"));
@@ -172,6 +153,28 @@ async fn ingest_scan(
     send(app, request).await
 }
 
+async fn ingest_scan(
+    app: &TestApp,
+    slug: &str,
+    branch: &str,
+    sha: &str,
+    default_branch: Option<&str>,
+    pull_request_id: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut fields = vec![
+        ("projectSlug", slug),
+        ("branch", branch),
+        ("commitSha", sha),
+    ];
+    if let Some(default_branch) = default_branch {
+        fields.push(("defaultBranch", default_branch));
+    }
+    if let Some(pull_request_id) = pull_request_id {
+        fields.push(("pullRequestId", pull_request_id));
+    }
+    ingest_fields(app, &fields).await
+}
+
 fn gate_payload(name: &str, is_default: bool) -> Value {
     json!({
         "name": name,
@@ -183,6 +186,107 @@ fn gate_payload(name: &str, is_default: bool) -> Value {
         "maxErrors": 1,
         "maxWarnings": null
     })
+}
+
+#[tokio::test]
+async fn scan_detail_exposes_summary_issues_and_file_coverages() {
+    let app = TestApp::setup(true).await;
+    let sarif = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep","rules":[{"id":"test.rule"}]}},"results":[{"ruleId":"test.rule","level":"warning","message":{"text":"Deep nesting"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/lib.rs"},"region":{"startLine":2}}}]}]}]}"#;
+    let diff = r#"diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,2 +1,3 @@
+ fn main() {
++    let answer = 42;
+     println!("{answer}");
+"#;
+    let coverage = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\n";
+
+    let (status, ingested) = ingest_fields(
+        &app,
+        &[
+            ("projectSlug", "core-api"),
+            ("branch", "feature/scan-detail"),
+            ("commitSha", SHA_ONE),
+            ("defaultBranch", "main"),
+            ("pullRequestId", "42"),
+            ("diff", diff),
+            ("sarif", sarif),
+            ("coverage", coverage),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {ingested}");
+    let scan_id = ingested["scanId"]
+        .as_str()
+        .expect("scanId should be a string")
+        .to_string();
+
+    let (status, body) = admin(&app, Method::GET, &format!("/api/v1/scans/{scan_id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "unexpected body: {body}");
+    assert_eq!(body["id"], scan_id);
+    assert_eq!(body["branch"], "feature/scan-detail");
+    assert_eq!(body["commitSha"], SHA_ONE);
+    assert_eq!(body["pullRequestId"], "42");
+    assert_eq!(body["status"], "FAIL");
+    assert_eq!(body["coveragePercent"], 50.0);
+    assert_eq!(body["totalLines"], 2);
+    assert_eq!(body["coveredLines"], 1);
+    assert_eq!(
+        body["issueCounts"],
+        json!({ "error": 0, "warning": 1, "note": 0 })
+    );
+    assert_eq!(body["hasDiff"], json!(true));
+    assert_eq!(body["newCoveragePercent"], 0.0);
+    assert_eq!(body["newLinesTotal"], 1);
+    assert_eq!(body["newLinesCovered"], 0);
+    assert_eq!(
+        body["newIssueCounts"],
+        json!({ "error": 0, "warning": 1, "note": 0 })
+    );
+    assert_eq!(body["qualityGateId"], DEFAULT_GATE_ID);
+    assert!(body["qualityGateSnapshot"].is_object());
+    assert!(body["createdAt"].is_string());
+
+    let issues = body["issues"]
+        .as_array()
+        .expect("issues should be an array");
+    assert_eq!(issues.len(), 1);
+    let issue = &issues[0];
+    assert_eq!(issue["tool"], "semgrep");
+    assert_eq!(issue["ruleId"], "test.rule");
+    assert_eq!(issue["severity"], "warning");
+    assert_eq!(issue["message"], "Deep nesting");
+    assert_eq!(issue["filePath"], "src/lib.rs");
+    assert_eq!(issue["startLine"], 2);
+    assert_eq!(issue["endLine"], 2);
+    assert_eq!(issue["isOnNewCode"], json!(true));
+    assert!(issue.get("rawSarif").is_none());
+
+    let coverages = body["fileCoverages"]
+        .as_array()
+        .expect("fileCoverages should be an array");
+    assert_eq!(coverages.len(), 1);
+    let coverage = &coverages[0];
+    assert_eq!(coverage["filePath"], "src/lib.rs");
+    assert_eq!(coverage["linesFound"], 2);
+    assert_eq!(coverage["linesHit"], 1);
+    assert_eq!(coverage["uncoveredLines"], json!([2]));
+    assert_eq!(coverage["newLinesFound"], 1);
+    assert_eq!(coverage["newLinesHit"], 0);
+
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/v1/scans/{scan_id}"))
+        .body(Body::empty())
+        .expect("request should build");
+    let (status, body) = send(&app, request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"]["code"], "unauthorized");
+
+    let (status, body) = admin(&app, Method::GET, "/api/v1/scans/unknown-scan", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "not_found");
 }
 
 #[tokio::test]

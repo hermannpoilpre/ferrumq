@@ -75,7 +75,7 @@ pub struct ScanSummaryResponse {
 }
 
 impl ScanSummaryResponse {
-    fn from_record(scan: ScanSummaryRecord) -> Self {
+    pub(crate) fn from_record(scan: ScanSummaryRecord) -> Self {
         Self {
             id: scan.id,
             branch: scan.branch,

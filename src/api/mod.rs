@@ -4,6 +4,7 @@ pub mod auth;
 pub mod ingest;
 pub mod projects;
 pub mod quality_gates;
+pub mod scans;
 pub mod source;
 
 use axum::extract::rejection::JsonRejection;
@@ -46,6 +47,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/projects", get(projects::list_projects))
         .route("/api/v1/projects/{slug}", get(projects::get_project))
+        .route("/api/v1/scans/{scanId}", get(scans::get_scan))
         .route("/api/v1/source", get(source::get_source))
         .route(
             "/api/v1/admin/projects/{slug}",

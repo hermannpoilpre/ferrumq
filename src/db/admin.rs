@@ -8,9 +8,10 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::{Database, DbPool};
+use crate::models::issue::IssueRecord;
 use crate::models::project::ProjectRecord;
 use crate::models::quality_gate::QualityGateRecord;
-use crate::models::scan::ScanSummaryRecord;
+use crate::models::scan::{FileCoverageRecord, ScanSummaryRecord};
 
 const SQLITE_GATE_LIST: &str = "SELECT id, name, is_default, min_new_coverage, \
     max_new_errors, max_new_warnings, min_coverage, max_errors, max_warnings \
@@ -81,6 +82,37 @@ const POSTGRES_SCAN_HISTORY: &str = "SELECT id, branch, commit_sha, pull_request
     AND ($2 IS NULL OR branch = $2) \
     AND ($3 IS NULL OR pull_request_id = $3) \
     ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5";
+
+const SQLITE_SCAN_BY_ID: &str = "SELECT id, branch, commit_sha, pull_request_id, status, \
+    CAST(coverage_percent AS REAL) AS coverage_percent, total_lines, covered_lines, \
+    issue_counts, has_diff, CAST(new_coverage_percent AS REAL) AS new_coverage_percent, \
+    new_lines_total, new_lines_covered, new_issue_counts, quality_gate_id, \
+    quality_gate_snapshot, CAST(created_at AS TEXT) AS created_at \
+    FROM scans WHERE id = ?";
+
+const POSTGRES_SCAN_BY_ID: &str = "SELECT id, branch, commit_sha, pull_request_id, status, \
+    CAST(coverage_percent AS DOUBLE PRECISION) AS coverage_percent, total_lines, \
+    covered_lines, issue_counts, has_diff, \
+    CAST(new_coverage_percent AS DOUBLE PRECISION) AS new_coverage_percent, \
+    new_lines_total, new_lines_covered, new_issue_counts, quality_gate_id, \
+    quality_gate_snapshot, CAST(created_at AS TEXT) AS created_at \
+    FROM scans WHERE id = $1";
+
+const SQLITE_SCAN_ISSUES: &str = "SELECT id, fingerprint, tool, rule_id, severity, message, \
+    file_path, start_line, end_line, is_on_new_code FROM issues WHERE scan_id = ? \
+    ORDER BY file_path ASC, start_line ASC, id ASC";
+
+const POSTGRES_SCAN_ISSUES: &str = "SELECT id, fingerprint, tool, rule_id, severity, message, \
+    file_path, start_line, end_line, is_on_new_code FROM issues WHERE scan_id = $1 \
+    ORDER BY file_path ASC, start_line ASC, id ASC";
+
+const SQLITE_SCAN_FILE_COVERAGES: &str = "SELECT id, file_path, lines_found, lines_hit, \
+    uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = ? \
+    ORDER BY file_path ASC, id ASC";
+
+const POSTGRES_SCAN_FILE_COVERAGES: &str = "SELECT id, file_path, lines_found, lines_hit, \
+    uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = $1 \
+    ORDER BY file_path ASC, id ASC";
 
 /// Validated values used to create or replace a quality gate.
 #[derive(Debug, Clone)]
@@ -549,6 +581,57 @@ impl Database {
                 .fetch_all(pool)
                 .await
                 .context("failed to list project scans"),
+        }
+    }
+
+    /// Loads a scan summary by id.
+    pub async fn get_scan_by_id(&self, id: &str) -> anyhow::Result<Option<ScanSummaryRecord>> {
+        match &self.pool {
+            DbPool::Sqlite(pool) => sqlx::query_as(SQLITE_SCAN_BY_ID)
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .context("failed to load scan"),
+            DbPool::Postgres(pool) => sqlx::query_as(POSTGRES_SCAN_BY_ID)
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .context("failed to load scan"),
+        }
+    }
+
+    /// Lists the issues attached to a scan, ordered by file and line.
+    pub async fn list_scan_issues(&self, scan_id: &str) -> anyhow::Result<Vec<IssueRecord>> {
+        match &self.pool {
+            DbPool::Sqlite(pool) => sqlx::query_as(SQLITE_SCAN_ISSUES)
+                .bind(scan_id)
+                .fetch_all(pool)
+                .await
+                .context("failed to list scan issues"),
+            DbPool::Postgres(pool) => sqlx::query_as(POSTGRES_SCAN_ISSUES)
+                .bind(scan_id)
+                .fetch_all(pool)
+                .await
+                .context("failed to list scan issues"),
+        }
+    }
+
+    /// Lists the per-file coverage rows attached to a scan.
+    pub async fn list_scan_file_coverages(
+        &self,
+        scan_id: &str,
+    ) -> anyhow::Result<Vec<FileCoverageRecord>> {
+        match &self.pool {
+            DbPool::Sqlite(pool) => sqlx::query_as(SQLITE_SCAN_FILE_COVERAGES)
+                .bind(scan_id)
+                .fetch_all(pool)
+                .await
+                .context("failed to list scan file coverages"),
+            DbPool::Postgres(pool) => sqlx::query_as(POSTGRES_SCAN_FILE_COVERAGES)
+                .bind(scan_id)
+                .fetch_all(pool)
+                .await
+                .context("failed to list scan file coverages"),
         }
     }
 

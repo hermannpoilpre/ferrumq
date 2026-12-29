@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sqlx::FromRow;
 
 use crate::engine::gate_evaluator::AnalyzedIssue;
 
@@ -37,6 +38,21 @@ impl NewIssue {
             is_on_new_code: analyzed.is_on_new_code,
         }
     }
+}
+
+/// A persisted issue returned by the scan detail endpoint.
+#[derive(Debug, Clone, FromRow)]
+pub struct IssueRecord {
+    pub id: String,
+    pub fingerprint: String,
+    pub tool: String,
+    pub rule_id: String,
+    pub severity: String,
+    pub message: String,
+    pub file_path: String,
+    pub start_line: Option<i32>,
+    pub end_line: Option<i32>,
+    pub is_on_new_code: bool,
 }
 
 fn line_to_i32(line: Option<u32>) -> Option<i32> {
