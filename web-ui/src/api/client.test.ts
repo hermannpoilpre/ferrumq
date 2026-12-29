@@ -91,4 +91,38 @@ describe("FerrumqApi", () => {
 
     await expect(api.deleteProject("core-api")).resolves.toBeUndefined();
   });
+
+  it("updates and deletes quality gates with encoded identifiers", async () => {
+    const fetchImpl = vi
+      .fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse({ id: "gate/1" }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: "gate/1" }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const api = new FerrumqApi({ fetchImpl });
+
+    await expect(
+      api.updateQualityGate("gate/1", {
+        name: " Strict ",
+        isDefault: true,
+        minNewCoverage: 85,
+      }),
+    ).resolves.toEqual({ id: "gate/1" });
+    await expect(api.deleteQualityGate("gate/1")).resolves.toBeUndefined();
+
+    const [updateUrl, updateInit] = fetchImpl.mock.calls[0];
+    expect(updateUrl).toBe("/api/v1/admin/quality-gates/gate%2F1");
+    expect(updateInit?.method).toBe("PUT");
+    expect(updateInit?.body).toBe(
+      JSON.stringify({
+        name: " Strict ",
+        isDefault: true,
+        minNewCoverage: 85,
+      }),
+    );
+
+    const [deleteUrl, deleteInit] = fetchImpl.mock.calls[1];
+    expect(deleteUrl).toBe("/api/v1/admin/quality-gates/gate%2F1");
+    expect(deleteInit?.method).toBe("DELETE");
+  });
 });

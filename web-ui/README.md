@@ -12,8 +12,8 @@ Interface React/TypeScript/Vite/Tailwind de FerrumQ.
 - Détail d’un projet : métadonnées, Quality Gate résolue, historique des scans filtrable par branche et pull request, pagination « Charger plus » et états vide ou en erreur.
 - Paramètres du projet : chemin SCM, Quality Gate et exclusions d’analyse ou de couverture modifiables via `PATCH`.
 - Suppression sécurisée d’un projet : confirmation par saisie exacte du slug puis redirection vers la liste des projets.
-
-Les pages de détail de scan et de gestion des Quality Gates restent des emplacements réservés pour les prochains lots.
+- Rapport détaillé d’un scan : métadonnées, métriques, Quality Gate figée, issues, couverture par fichier et visionneuse de code source avec lignes non couvertes et annotations git-blame.
+- Gestion des Quality Gates : liste avec seuils et compteur de projets, création, modification, changement de gate par défaut, validation des seuils et suppression confirmée avec invariants serveur.
 
 ## Commandes
 

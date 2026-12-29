@@ -1,62 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { NotFoundPage } from "./NotFoundPage";
-import { QualityGatesPage } from "./QualityGatesPage";
-import { ScanDetailPage } from "./ScanDetailPage";
 
-describe("pages placeholder", () => {
-  it("renders the scan detail placeholder with route context and back link", () => {
-    render(
-      <MemoryRouter
-        initialEntries={["/projects/core-api/scans/scan-42"]}
-      >
-        <Routes>
-          <Route
-            path="/projects/:slug/scans/:scanId"
-            element={<ScanDetailPage />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Rapport de scan" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("core-api")).toBeInTheDocument();
-    expect(screen.getByText("scan-42")).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Retour au projet" }),
-    ).toHaveAttribute("href", "/projects/core-api");
-  });
-
-  it("renders fallback values and hides the back link without project context", () => {
-    render(
-      <MemoryRouter>
-        <ScanDetailPage />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getAllByText("Inconnu")).toHaveLength(2);
-    expect(
-      screen.queryByRole("link", { name: "Retour au projet" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders the quality gates placeholder", () => {
-    render(<QualityGatesPage />);
-
-    expect(screen.getByText("Lot 4")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Quality Gates" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "La gestion des Quality Gates permettra de créer, modifier, définir par défaut ou supprimer les règles de qualité.",
-      ),
-    ).toBeInTheDocument();
-  });
-
+describe("NotFoundPage", () => {
   it("renders the not found placeholder with a link to projects", () => {
     render(
       <MemoryRouter>
