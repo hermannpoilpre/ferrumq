@@ -2,7 +2,9 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "../App";
 import type {
+  ProjectDetail,
   ProjectListItem,
+  QualityGate,
   ScanSummary,
 } from "../api/types";
 import {
@@ -25,6 +27,28 @@ export function apiErrorResponse(
   message: string,
 ): Response {
   return jsonResponse({ error: { code, message } }, status);
+}
+
+export function noContentResponse(): Response {
+  return new Response(null, { status: 204 });
+}
+
+export function makeQualityGate(
+  overrides: Partial<QualityGate> = {},
+): QualityGate {
+  return {
+    id: "gate-1",
+    name: "FerrumQ Way (Défaut)",
+    isDefault: true,
+    minNewCoverage: 80,
+    maxNewErrors: 0,
+    maxNewWarnings: null,
+    minCoverage: 75,
+    maxErrors: 0,
+    maxWarnings: null,
+    projectCount: 1,
+    ...overrides,
+  };
 }
 
 export function makeScan(overrides: Partial<ScanSummary> = {}): ScanSummary {
@@ -63,6 +87,23 @@ export function makeProject(
     analysisExclusions: [],
     coverageExclusions: [],
     lastScan: makeScan(),
+    ...overrides,
+  };
+}
+
+export function makeProjectDetail(
+  overrides: Partial<ProjectDetail> = {},
+): ProjectDetail {
+  return {
+    id: "project-1",
+    slug: "core-api",
+    name: "Core API",
+    defaultBranch: "main",
+    scmProjectPath: "acme/core-api",
+    qualityGateId: "gate-1",
+    analysisExclusions: [],
+    coverageExclusions: [],
+    scans: [makeScan()],
     ...overrides,
   };
 }

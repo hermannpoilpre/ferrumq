@@ -2,43 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { NotFoundPage } from "./NotFoundPage";
-import { ProjectDetailPage } from "./ProjectDetailPage";
 import { QualityGatesPage } from "./QualityGatesPage";
 import { ScanDetailPage } from "./ScanDetailPage";
 
 describe("pages placeholder", () => {
-  it("renders the project detail placeholder with the route slug", () => {
-    render(
-      <MemoryRouter initialEntries={["/projects/core-api"]}>
-        <Routes>
-          <Route path="/projects/:slug" element={<ProjectDetailPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText("Lot 3")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Projet core-api" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "L’historique des scans, les filtres, les paramètres du projet et la suppression seront ajoutés dans le lot 3.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("falls back to a generic project title without a slug", () => {
-    render(
-      <MemoryRouter>
-        <ProjectDetailPage />
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Projet" }),
-    ).toBeInTheDocument();
-  });
-
   it("renders the scan detail placeholder with route context and back link", () => {
     render(
       <MemoryRouter

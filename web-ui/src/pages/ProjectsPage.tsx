@@ -2,13 +2,10 @@ import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { projectsErrorMessage } from "../api/errors";
-import type {
-  IssueCounts,
-  ProjectListItem,
-  ScanSummary,
-} from "../api/types";
+import type { ProjectListItem, ScanSummary } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-import { formatDateTime, formatPercent, shortCommit } from "../lib/format";
+import { GateStatus, ScanMetrics } from "../components/ScanMetrics";
+import { formatDateTime, shortCommit } from "../lib/format";
 
 type ProjectsState =
   | { status: "loading" }
@@ -20,16 +17,6 @@ const secondaryButtonClass =
 
 const secondaryLinkClass =
   "inline-flex items-center justify-center rounded-md border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200";
-
-function lineCoverageDetail(
-  covered: number | null,
-  total: number | null,
-): string | null {
-  if (covered === null || total === null) {
-    return null;
-  }
-  return covered + " / " + total + " lignes";
-}
 
 function LoadingState() {
   return (
@@ -86,103 +73,6 @@ function EmptyState() {
   );
 }
 
-function GateStatus({ status }: { status: string | null }) {
-  const normalized = status?.trim().toUpperCase() ?? null;
-  const label = normalized || "Aucun scan";
-  const tone =
-    normalized === "PASS"
-      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-      : normalized === "FAIL"
-        ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
-        : "border-slate-600 bg-slate-800 text-slate-300";
-
-  return (
-    <div className="flex shrink-0 items-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-        Quality Gate
-      </span>
-      <span
-        className={
-          "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold " +
-          tone
-        }
-      >
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function Metric({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: string;
-  detail?: string | null;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
-    >
-      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-        {label}
-      </p>
-      <p className="mt-1 text-lg font-semibold text-white">{value}</p>
-      {detail ? (
-        <p className="mt-1 text-xs text-slate-400">{detail}</p>
-      ) : null}
-    </div>
-  );
-}
-
-function IssueMetric({
-  label,
-  counts,
-  emptyLabel,
-}: {
-  label: string;
-  counts: IssueCounts | null;
-  emptyLabel?: string;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
-    >
-      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-        {label}
-      </p>
-      {counts ? (
-        <ul className="mt-2 space-y-1 text-xs">
-          <li className="flex items-center justify-between gap-2">
-            <span className="text-slate-400">Erreurs</span>
-            <span className="font-semibold text-rose-300">{counts.error}</span>
-          </li>
-          <li className="flex items-center justify-between gap-2">
-            <span className="text-slate-400">Avertissements</span>
-            <span className="font-semibold text-amber-300">
-              {counts.warning}
-            </span>
-          </li>
-          <li className="flex items-center justify-between gap-2">
-            <span className="text-slate-400">Notes</span>
-            <span className="font-semibold text-sky-300">{counts.note}</span>
-          </li>
-        </ul>
-      ) : (
-        <p className="mt-2 text-sm text-slate-400">
-          {emptyLabel ?? "Non applicable"}
-        </p>
-      )}
-    </div>
-  );
-}
-
 function LastScanSummary({
   lastScan,
   scanHref,
@@ -228,40 +118,7 @@ function LastScanSummary({
         </Link>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Metric
-          label="Couverture globale"
-          value={formatPercent(lastScan.coveragePercent)}
-          detail={lineCoverageDetail(
-            lastScan.coveredLines,
-            lastScan.totalLines,
-          )}
-        />
-        <Metric
-          label="Nouveau code"
-          value={
-            lastScan.hasDiff
-              ? formatPercent(lastScan.newCoveragePercent)
-              : "Non applicable"
-          }
-          detail={
-            lastScan.hasDiff
-              ? lineCoverageDetail(
-                  lastScan.newLinesCovered,
-                  lastScan.newLinesTotal,
-                )
-              : null
-          }
-        />
-        <IssueMetric label="Issues" counts={lastScan.issueCounts} />
-        <IssueMetric
-          label="Nouvelles issues"
-          counts={lastScan.hasDiff ? lastScan.newIssueCounts : null}
-          emptyLabel={
-            lastScan.hasDiff ? "Aucune donnée" : "Non applicable"
-          }
-        />
-      </div>
+      <ScanMetrics scan={lastScan} className="mt-4" />
     </div>
   );
 }
