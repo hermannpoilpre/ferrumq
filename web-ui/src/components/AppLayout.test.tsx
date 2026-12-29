@@ -1,26 +1,34 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import { AuthProvider } from "../auth/AuthContext";
+import {
+  readSessionAuthorization,
+  storeSessionAuthorization,
+} from "../auth/basic";
+import { TEST_AUTHORIZATION } from "../test/testUtils";
 import { AppLayout } from "./AppLayout";
 
 function renderLayoutAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route element={<AppLayout />}>
-          <Route path="/projects" element={<div>Contenu projets</div>} />
-          <Route
-            path="/quality-gates"
-            element={<div>Contenu quality gates</div>}
-          />
-        </Route>
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route path="/projects" element={<div>Contenu projets</div>} />
+            <Route
+              path="/quality-gates"
+              element={<div>Contenu quality gates</div>}
+            />
+          </Route>
+        </Routes>
+      </AuthProvider>
     </MemoryRouter>,
   );
 }
 
 describe("AppLayout", () => {
-  it("renders the brand, main navigation and routed content", () => {
+  it("renders the brand, main navigation, logout action and routed content", () => {
     renderLayoutAt("/projects");
 
     const brandLink = screen.getByRole("link", { name: /FerrumQ/ });
@@ -41,6 +49,10 @@ describe("AppLayout", () => {
     expect(projectsLink).toHaveAttribute("aria-current", "page");
     expect(qualityGatesLink).toHaveAttribute("href", "/quality-gates");
     expect(qualityGatesLink).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("Administrateur")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Déconnexion" }),
+    ).toBeInTheDocument();
 
     const main = screen.getByRole("main");
     expect(within(main).getByText("Contenu projets")).toBeInTheDocument();
@@ -66,5 +78,14 @@ describe("AppLayout", () => {
 
     expect(screen.getByText("Contenu quality gates")).toBeInTheDocument();
     expect(screen.queryByText("Contenu projets")).not.toBeInTheDocument();
+  });
+
+  it("clears the stored session when clicking logout", () => {
+    storeSessionAuthorization(TEST_AUTHORIZATION);
+    renderLayoutAt("/projects");
+
+    fireEvent.click(screen.getByRole("button", { name: "Déconnexion" }));
+
+    expect(readSessionAuthorization()).toBeNull();
   });
 });

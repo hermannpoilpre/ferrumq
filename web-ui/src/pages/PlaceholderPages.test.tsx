@@ -3,34 +3,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { NotFoundPage } from "./NotFoundPage";
 import { ProjectDetailPage } from "./ProjectDetailPage";
-import { ProjectsPage } from "./ProjectsPage";
 import { QualityGatesPage } from "./QualityGatesPage";
 import { ScanDetailPage } from "./ScanDetailPage";
 
 describe("pages placeholder", () => {
-  it("renders the projects placeholder", () => {
-    render(<ProjectsPage />);
-
-    expect(screen.getByText("Lot 2")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Projets" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Le tableau de bord affichera ici les projets, leur dernier scan, leur couverture et le statut de la Quality Gate.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Synthèse des statuts PASS et FAIL"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Couverture globale et nouveau code"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Compteurs d’issues par sévérité"),
-    ).toBeInTheDocument();
-  });
-
   it("renders the project detail placeholder with the route slug", () => {
     render(
       <MemoryRouter initialEntries={["/projects/core-api"]}>

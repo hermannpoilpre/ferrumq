@@ -2,6 +2,16 @@
 
 Interface React/TypeScript/Vite/Tailwind de FerrumQ.
 
+## Fonctionnalités actuelles
+
+- Connexion administrateur par HTTP Basic avec les identifiants `FERRUMQ_ADMIN_USER` et `FERRUMQ_ADMIN_PASSWORD` configurés sur le serveur.
+- Session conservée uniquement dans `sessionStorage` pour l’onglet courant ; le mot de passe n’est jamais enregistré.
+- Routes protégées avec redirection vers `/login` puis retour à la page demandée après authentification.
+- Tableau de bord des projets : dernier scan sur la branche par défaut, Quality Gate, couverture globale, couverture du nouveau code et compteurs d’issues.
+- États de chargement, d’erreur, de liste vide et de projet sans scan, avec actualisation manuelle et déconnexion.
+
+Les pages de détail de projet, de scan et de gestion des Quality Gates restent des emplacements réservés pour les prochains lots.
+
 ## Commandes
 
 - `npm ci` : installer les dépendances.
