@@ -4,6 +4,7 @@ import { AppLayout } from "./components/AppLayout";
 import { RequireAuth } from "./components/RequireAuth";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { ProjectAdminPage } from "./pages/ProjectAdminPage";
 import { ProjectDetailPage } from "./pages/ProjectDetailPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { QualityGatesPage } from "./pages/QualityGatesPage";
@@ -19,6 +20,10 @@ export default function App() {
             <Route index element={<Navigate to="/projects" replace />} />
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:slug" element={<ProjectDetailPage />} />
+            <Route
+              path="/projects/:slug/admin"
+              element={<ProjectAdminPage />}
+            />
             <Route
               path="/projects/:slug/scans/:scanId"
               element={<ScanDetailPage />}

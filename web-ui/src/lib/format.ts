@@ -6,6 +6,13 @@ const dateTimeFormatter = new Intl.DateTimeFormat("fr-FR", {
   minute: "2-digit",
 });
 
+const compactDateTimeFormatter = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 export function formatPercent(value: number | null | undefined): string {
   if (
     value === null ||
@@ -32,4 +39,12 @@ export function formatDateTime(value: string): string {
     return value;
   }
   return dateTimeFormatter.format(date);
+}
+
+export function formatCompactDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return compactDateTimeFormatter.format(date);
 }

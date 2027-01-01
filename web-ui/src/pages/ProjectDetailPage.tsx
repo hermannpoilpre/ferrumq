@@ -6,17 +6,15 @@ import {
   projectDetailErrorMessage,
   projectScansErrorMessage,
 } from "../api/errors";
-import type {
-  ProjectDetail,
-  ProjectResponse,
-  QualityGate,
-  ScanSummary,
-} from "../api/types";
+import type { ProjectDetail, QualityGate, ScanSummary } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-import { DeleteProjectPanel } from "../components/DeleteProjectPanel";
-import { ProjectSettingsPanel } from "../components/ProjectSettingsPanel";
-import { GateStatus, ScanMetrics } from "../components/ScanMetrics";
-import { formatDateTime, shortCommit } from "../lib/format";
+import { ScanStatusBadge } from "../components/ScanStatusBadge";
+import {
+  formatCompactDateTime,
+  formatDateTime,
+  formatPercent,
+  shortCommit,
+} from "../lib/format";
 
 const PAGE_SIZE = 20;
 
@@ -39,13 +37,16 @@ interface ScanFilters {
 const EMPTY_FILTERS: ScanFilters = { branch: "", pullRequestId: "" };
 
 const fieldClass =
-  "mt-2 block w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-2.5 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20";
+  "mt-1.5 block w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-500 focus:border-amber-300 focus:ring-2 focus:ring-amber-300/20";
 
 const primaryButtonClass =
-  "inline-flex items-center justify-center rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-300 disabled:cursor-wait disabled:opacity-70";
+  "inline-flex items-center justify-center rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-300 disabled:cursor-wait disabled:opacity-70";
 
 const secondaryButtonClass =
   "inline-flex items-center justify-center rounded-md border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200 disabled:cursor-wait disabled:opacity-60";
+
+const adminButtonClass =
+  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200";
 
 function BackToProjects() {
   return (
@@ -56,6 +57,193 @@ function BackToProjects() {
       <span aria-hidden="true">←</span>
       Retour aux projets
     </Link>
+  );
+}
+
+function BranchIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+    >
+      <circle cx="4" cy="3" r="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="4" cy="13" r="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="12" cy="5" r="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <path
+        d="M4 4.5v7m0-4.5c0-1.4 1.1-2 2.7-2H8c1.2 0 2.3-.4 2.8-1.3"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function GearIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.12 2.12-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V20h-3v-.09A1.7 1.7 0 0 0 10.7 18.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.12-2.12.06-.06A1.7 1.7 0 0 0 7.04 14.7a1.7 1.7 0 0 0-1.56-1.03H5.4v-3h.09A1.7 1.7 0 0 0 7.04 9.64a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.12-2.12.06.06a1.7 1.7 0 0 0 1.88.34A1.7 1.7 0 0 0 11.73 4.4V4.3h3v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.12 2.12-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 1.56 1.03h.09v3h-.09A1.7 1.7 0 0 0 19.4 15Z" />
+    </svg>
+  );
+}
+
+function lineCoverageDetail(
+  covered: number | null,
+  total: number | null,
+): string | null {
+  if (covered === null || total === null) {
+    return null;
+  }
+  return covered + " / " + total + " lignes";
+}
+
+function ScanHistoryRow({
+  scan,
+  projectHref,
+}: {
+  scan: ScanSummary;
+  projectHref: string;
+}) {
+  const commit = shortCommit(scan.commitSha);
+  const scanHref = projectHref + "/scans/" + encodeURIComponent(scan.id);
+  const normalizedStatus = scan.status.trim().toUpperCase();
+  const coverageWidth =
+    scan.coveragePercent === null
+      ? 0
+      : Math.min(100, Math.max(0, scan.coveragePercent));
+  const coverageDetail = lineCoverageDetail(
+    scan.coveredLines,
+    scan.totalLines,
+  );
+  const coverageTone =
+    normalizedStatus === "FAIL" ? "bg-rose-400" : "bg-emerald-400";
+  const diffErrors =
+    scan.hasDiff && scan.newIssueCounts ? scan.newIssueCounts.error : null;
+
+  return (
+    <tr
+      aria-label={"Scan " + commit + " sur " + scan.branch}
+      className="transition-colors hover:bg-slate-800/25"
+    >
+      <td className="px-4 py-2.5">
+        <ScanStatusBadge status={scan.status} />
+      </td>
+      <td className="px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <BranchIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <span
+            title={scan.branch}
+            className="max-w-[11rem] truncate font-mono text-xs text-slate-200"
+          >
+            {scan.branch}
+          </span>
+          {scan.pullRequestId ? (
+            <span className="rounded border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-400">
+              PR {scan.pullRequestId}
+            </span>
+          ) : null}
+        </div>
+      </td>
+      <td className="px-4 py-2.5">
+        <code
+          title={scan.commitSha}
+          className="rounded border border-slate-700 bg-slate-950/60 px-2 py-1 font-mono text-[11px] text-slate-300"
+        >
+          {commit}
+        </code>
+      </td>
+      <td className="px-4 py-2.5">
+        <div
+          role="group"
+          aria-label="Couverture globale"
+          className="min-w-[130px]"
+        >
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-xs font-semibold text-slate-100">
+              {formatPercent(scan.coveragePercent)}
+            </span>
+            {coverageDetail ? (
+              <span className="text-[11px] text-slate-500">
+                {coverageDetail}
+              </span>
+            ) : null}
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Couverture du scan"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(coverageWidth)}
+            className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-800"
+          >
+            <div
+              className={"h-full rounded-full " + coverageTone}
+              style={{ width: coverageWidth + "%" }}
+            />
+          </div>
+          {scan.hasDiff ? (
+            <p className="mt-1 text-[11px] text-slate-500">
+              Diff : {formatPercent(scan.newCoveragePercent)}
+            </p>
+          ) : null}
+        </div>
+      </td>
+      <td className="px-4 py-2.5">
+        <div role="group" aria-label="Erreurs">
+          <span className="text-xs font-semibold text-rose-300">
+            {scan.issueCounts.error}
+          </span>
+          {diffErrors !== null ? (
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Diff : {diffErrors}
+            </p>
+          ) : null}
+        </div>
+      </td>
+      <td className="px-4 py-2.5">
+        <div role="group" aria-label="Avertissements">
+          <span className="text-xs font-semibold text-amber-300">
+            {scan.issueCounts.warning}
+          </span>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Notes : {scan.issueCounts.note}
+          </p>
+        </div>
+      </td>
+      <td className="whitespace-nowrap px-4 py-2.5">
+        <time
+          dateTime={scan.createdAt}
+          title={formatDateTime(scan.createdAt)}
+          className="text-xs text-slate-400"
+        >
+          {formatCompactDateTime(scan.createdAt)}
+        </time>
+      </td>
+      <td className="px-4 py-2.5 text-right">
+        <Link
+          to={scanHref}
+          aria-label={
+            "Détails du scan " + commit + " sur " + scan.branch
+          }
+          className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-amber-300 transition-colors hover:text-amber-200"
+        >
+          Détails
+          <span aria-hidden="true">›</span>
+        </Link>
+      </td>
+    </tr>
   );
 }
 
@@ -143,36 +331,38 @@ export function ProjectDetailPage() {
     setLoadingMore(false);
     setLoadMoreError(null);
 
-    api.getProject(slug, {
-      branch: nextFilters.branch || undefined,
-      pullRequestId: nextFilters.pullRequestId || undefined,
-      limit: PAGE_SIZE,
-      offset: 0,
-    }).then(
-      (project) => {
-        if (requestId !== scanRequestId.current) {
-          return;
-        }
-        setScansState({
-          status: "success",
-          scans: project.scans,
-          hasMore: project.scans.length === PAGE_SIZE,
-        });
-      },
-      (error: unknown) => {
-        if (requestId !== scanRequestId.current) {
-          return;
-        }
-        if (error instanceof ApiError && error.status === 401) {
-          logout();
-          return;
-        }
-        setScansState({
-          status: "error",
-          message: projectScansErrorMessage(error),
-        });
-      },
-    );
+    api
+      .getProject(slug, {
+        branch: nextFilters.branch || undefined,
+        pullRequestId: nextFilters.pullRequestId || undefined,
+        limit: PAGE_SIZE,
+        offset: 0,
+      })
+      .then(
+        (project) => {
+          if (requestId !== scanRequestId.current) {
+            return;
+          }
+          setScansState({
+            status: "success",
+            scans: project.scans,
+            hasMore: project.scans.length === PAGE_SIZE,
+          });
+        },
+        (error: unknown) => {
+          if (requestId !== scanRequestId.current) {
+            return;
+          }
+          if (error instanceof ApiError && error.status === 401) {
+            logout();
+            return;
+          }
+          setScansState({
+            status: "error",
+            message: projectScansErrorMessage(error),
+          });
+        },
+      );
   }
 
   function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
@@ -203,49 +393,44 @@ export function ProjectDetailPage() {
     setLoadingMore(true);
     setLoadMoreError(null);
 
-    api.getProject(slug, {
-      branch: filters.branch || undefined,
-      pullRequestId: filters.pullRequestId || undefined,
-      limit: PAGE_SIZE,
-      offset,
-    }).then(
-      (project) => {
-        if (requestId !== scanRequestId.current) {
-          return;
+    api
+      .getProject(slug, {
+        branch: filters.branch || undefined,
+        pullRequestId: filters.pullRequestId || undefined,
+        limit: PAGE_SIZE,
+        offset,
+      })
+      .then(
+        (project) => {
+          if (requestId !== scanRequestId.current) {
+            return;
+          }
+          setScansState((current) =>
+            current.status === "success"
+              ? {
+                  status: "success",
+                  scans: [...current.scans, ...project.scans],
+                  hasMore: project.scans.length === PAGE_SIZE,
+                }
+              : current,
+          );
+        },
+        (error: unknown) => {
+          if (requestId !== scanRequestId.current) {
+            return;
+          }
+          if (error instanceof ApiError && error.status === 401) {
+            logout();
+            return;
+          }
+          setLoadMoreError(projectScansErrorMessage(error));
+        },
+      )
+      .finally(() => {
+        if (requestId === scanRequestId.current) {
+          setLoadingMore(false);
         }
-        setScansState((current) =>
-          current.status === "success"
-            ? {
-                status: "success",
-                scans: [...current.scans, ...project.scans],
-                hasMore: project.scans.length === PAGE_SIZE,
-              }
-            : current,
-        );
-      },
-      (error: unknown) => {
-        if (requestId !== scanRequestId.current) {
-          return;
-        }
-        if (error instanceof ApiError && error.status === 401) {
-          logout();
-          return;
-        }
-        setLoadMoreError(projectScansErrorMessage(error));
-      },
-    ).finally(() => {
-      if (requestId === scanRequestId.current) {
-        setLoadingMore(false);
-      }
-    });
-  }
-
-  function handleProjectUpdated(updated: ProjectResponse) {
-    setState((current) =>
-      current.status === "success"
-        ? { ...current, project: { ...current.project, ...updated } }
-        : current,
-    );
+      });
   }
 
   function retryProject() {
@@ -318,8 +503,8 @@ export function ProjectDetailPage() {
       : candidate.isDefault,
   );
   const gateLabel = gate?.name ?? "Quality Gate par défaut";
-  const hasActiveFilters =
-    filters.branch !== "" || filters.pullRequestId !== "";
+  const latestScan = project.scans[0] ?? null;
+  const hasActiveFilters = filters.branch !== "" || filters.pullRequestId !== "";
   const scanCountLabel =
     scansState.status === "success"
       ? scansState.scans.length === 0
@@ -329,85 +514,122 @@ export function ProjectDetailPage() {
           : scansState.scans.length + " scans"
       : null;
   const projectHref = "/projects/" + encodeURIComponent(project.slug);
+  const adminHref = projectHref + "/admin";
 
   return (
     <section aria-labelledby="project-detail-title" className="space-y-6">
       <BackToProjects />
 
-      <header className="space-y-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
-            Détail du projet
-          </p>
-          <h1
-            id="project-detail-title"
-            className="mt-2 break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl"
-          >
-            {project.name}
-          </h1>
+      <header className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 shadow-xl shadow-black/10 sm:p-6">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
+              Détail du projet
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1
+                id="project-detail-title"
+                className="break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl"
+              >
+                {project.name}
+              </h1>
+              {latestScan ? (
+                <span className="inline-flex flex-wrap items-center gap-2 rounded-full border border-slate-700 bg-slate-950/60 px-3 py-1 text-xs text-slate-300">
+                  <span>Dernier scan</span>
+                  <ScanStatusBadge status={latestScan.status} />
+                </span>
+              ) : (
+                <span className="rounded-full border border-slate-700 bg-slate-950/60 px-3 py-1 text-xs text-slate-400">
+                  Aucun scan
+                </span>
+              )}
+            </div>
+            <dl className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400 sm:text-sm">
+              <div className="flex items-center gap-2">
+                <dt className="sr-only">Slug</dt>
+                <dd className="rounded-md border border-slate-700 bg-slate-950/60 px-2 py-0.5 font-mono text-xs text-slate-300">
+                  {project.slug}
+                </dd>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <dt className="flex items-center gap-1.5">
+                  <BranchIcon className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Branche par défaut :</span>
+                </dt>
+                <dd className="font-mono text-xs text-slate-200">
+                  {project.defaultBranch}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-3">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                Quality Gate
+              </p>
+              <p className="mt-1 text-sm font-semibold text-slate-100">
+                {gateLabel}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {latestScan ? (
+                  <>
+                    Couv. globale :{" "}
+                    <span className="font-medium text-slate-200">
+                      {formatPercent(latestScan.coveragePercent)}
+                    </span>
+                    {latestScan.hasDiff ? (
+                      <>
+                        {" · "}Couv. diff :{" "}
+                        <span className="font-medium text-slate-200">
+                          {formatPercent(latestScan.newCoveragePercent)}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  "Aucune analyse"
+                )}
+              </p>
+            </div>
+            <Link to={adminHref} className={adminButtonClass}>
+              <GearIcon className="h-4 w-4" />
+              Administration
+            </Link>
+          </div>
         </div>
-        <dl className="grid gap-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5 shadow-xl shadow-black/10 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
-              Slug
-            </dt>
-            <dd className="mt-1 break-all font-mono text-sm text-slate-100">
-              {project.slug}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
-              Branche par défaut
-            </dt>
-            <dd className="mt-1 break-all font-mono text-sm text-slate-100">
-              {project.defaultBranch}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
-              Chemin SCM
-            </dt>
-            <dd className="mt-1 break-all text-sm text-slate-100">
-              {project.scmProjectPath ?? "Non configuré"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
-              Quality Gate
-            </dt>
-            <dd className="mt-1 break-words text-sm text-slate-100">
-              {gateLabel}
-            </dd>
-          </div>
-        </dl>
       </header>
 
-      <section
-        aria-labelledby="scan-history-title"
-        className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 shadow-xl shadow-black/10 sm:p-6"
-      >
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
-            Analyses
-          </p>
-          <h2
-            id="scan-history-title"
-            className="mt-2 text-xl font-semibold tracking-tight text-white"
-          >
-            Historique des scans
-          </h2>
+      <section aria-labelledby="scan-history-title" className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
+              Analyses
+            </p>
+            <h2
+              id="scan-history-title"
+              className="mt-1 text-xl font-semibold tracking-tight text-white"
+            >
+              Historique des scans
+            </h2>
+          </div>
+          {scanCountLabel ? (
+            <p className="text-xs text-slate-400" aria-live="polite">
+              {scanCountLabel}
+            </p>
+          ) : null}
         </div>
 
         <form
           onSubmit={handleFilterSubmit}
           noValidate
           aria-label="Filtrer les scans"
-          className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]"
+          className="grid items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 shadow-xl shadow-black/10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
         >
           <div>
             <label
               htmlFor={idPrefix + "-filter-branch"}
-              className="block text-sm font-medium text-slate-200"
+              className="block text-xs font-medium uppercase tracking-wide text-slate-400"
             >
               Branche
             </label>
@@ -424,7 +646,7 @@ export function ProjectDetailPage() {
           <div>
             <label
               htmlFor={idPrefix + "-filter-pr"}
-              className="block text-sm font-medium text-slate-200"
+              className="block text-xs font-medium uppercase tracking-wide text-slate-400"
             >
               Pull request
             </label>
@@ -439,7 +661,7 @@ export function ProjectDetailPage() {
               className={fieldClass}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button type="submit" className={primaryButtonClass}>
               Filtrer
             </button>
@@ -455,12 +677,12 @@ export function ProjectDetailPage() {
           </div>
         </form>
 
-        <div className="mt-6">
+        <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 shadow-xl shadow-black/10">
           {scansState.status === "loading" ? (
             <div
               role="status"
               aria-label="Chargement des scans"
-              className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-sm text-slate-300"
+              className="flex items-center gap-3 bg-slate-950/40 p-5 text-sm text-slate-300"
             >
               <span
                 aria-hidden="true"
@@ -473,9 +695,9 @@ export function ProjectDetailPage() {
           {scansState.status === "error" ? (
             <div
               role="alert"
-              className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-5"
+              className="bg-rose-500/10 p-5 text-sm text-rose-100"
             >
-              <p className="text-sm text-rose-100">{scansState.message}</p>
+              <p>{scansState.message}</p>
               <button
                 type="button"
                 onClick={() => loadScans(filters)}
@@ -487,130 +709,92 @@ export function ProjectDetailPage() {
           ) : null}
 
           {scansState.status === "success" ? (
-            <>
-              <p className="text-sm text-slate-400" aria-live="polite">
-                {scanCountLabel}
-              </p>
-
-              {scansState.scans.length === 0 ? (
-                <div className="mt-4 rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-6 text-center">
-                  <p className="text-sm text-slate-300">
-                    {hasActiveFilters
-                      ? "Aucun scan ne correspond aux filtres."
-                      : "Aucun scan n’a encore été ingéré pour ce projet."}
-                  </p>
-                </div>
-              ) : (
-                <ul aria-label="Historique des scans" className="mt-4 space-y-4">
-                  {scansState.scans.map((scan) => (
-                    <li key={scan.id}>
-                      <article
-                        aria-label={
-                          "Scan " +
-                          shortCommit(scan.commitSha) +
-                          " sur " +
-                          scan.branch
-                        }
-                        className="rounded-xl border border-slate-800 bg-slate-950/60 p-4"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-200">
-                              <span className="font-medium">{scan.branch}</span>
-                              <span
-                                aria-hidden="true"
-                                className="text-slate-600"
-                              >
-                                ·
-                              </span>
-                              <code
-                                title={scan.commitSha}
-                                className="font-mono text-xs text-slate-300"
-                              >
-                                {shortCommit(scan.commitSha)}
-                              </code>
-                              {scan.pullRequestId ? (
-                                <>
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-slate-600"
-                                  >
-                                    ·
-                                  </span>
-                                  <span>PR {scan.pullRequestId}</span>
-                                </>
-                              ) : null}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-400">
-                              <time dateTime={scan.createdAt}>
-                                {formatDateTime(scan.createdAt)}
-                              </time>
-                            </p>
-                          </div>
-                          <GateStatus status={scan.status} />
-                        </div>
-
-                        <ScanMetrics scan={scan} className="mt-4" />
-
-                        <div className="mt-4">
-                          <Link
-                            to={
-                              projectHref +
-                              "/scans/" +
-                              encodeURIComponent(scan.id)
-                            }
-                            className="inline-flex text-sm font-medium text-amber-300 transition-colors hover:text-amber-200"
-                          >
-                            Voir le scan
-                          </Link>
-                        </div>
-                      </article>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {loadMoreError ? (
-                <div
-                  role="alert"
-                  className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-5"
+            scansState.scans.length === 0 ? (
+              <div className="p-6 text-center">
+                <p className="text-sm text-slate-300">
+                  {hasActiveFilters
+                    ? "Aucun scan ne correspond aux filtres."
+                    : "Aucun scan n’a encore été ingéré pour ce projet."}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table
+                  aria-label="Historique des scans"
+                  className="w-full min-w-[980px] border-collapse text-left text-sm"
                 >
-                  <p className="text-sm text-rose-100">{loadMoreError}</p>
-                  <button
-                    type="button"
-                    onClick={handleLoadMore}
-                    className="mt-4 inline-flex items-center justify-center rounded-md border border-rose-400/50 px-4 py-2 text-sm font-medium text-rose-100 transition-colors hover:bg-rose-500/20"
-                  >
-                    Réessayer
-                  </button>
-                </div>
-              ) : null}
+                  <thead className="border-b border-slate-800 bg-slate-950/50 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                    <tr>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Statut
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Branche
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Commit
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Couverture
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Erreurs
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Avertissements
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">
+                        Date d’analyse
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-right font-medium">
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80">
+                    {scansState.scans.map((scan) => (
+                      <ScanHistoryRow
+                        key={scan.id}
+                        scan={scan}
+                        projectHref={projectHref}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : null}
 
-              {scansState.hasMore ? (
-                <div className="mt-5 flex justify-center">
-                  <button
-                    type="button"
-                    onClick={handleLoadMore}
-                    disabled={loadingMore}
-                    className={secondaryButtonClass}
-                  >
-                    {loadingMore ? "Chargement…" : "Charger plus"}
-                  </button>
-                </div>
-              ) : null}
-            </>
+          {loadMoreError ? (
+            <div
+              role="alert"
+              className="border-t border-slate-800 bg-rose-500/10 p-5 text-sm text-rose-100"
+            >
+              <p>{loadMoreError}</p>
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                className="mt-4 inline-flex items-center justify-center rounded-md border border-rose-400/50 px-4 py-2 text-sm font-medium text-rose-100 transition-colors hover:bg-rose-500/20"
+              >
+                Réessayer
+              </button>
+            </div>
+          ) : null}
+
+          {scansState.status === "success" && scansState.hasMore ? (
+            <div className="flex justify-center border-t border-slate-800 p-4">
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className={secondaryButtonClass}
+              >
+                {loadingMore ? "Chargement…" : "Charger plus"}
+              </button>
+            </div>
           ) : null}
         </div>
       </section>
-
-      <ProjectSettingsPanel
-        key={project.id}
-        project={project}
-        gates={gates}
-        onUpdated={handleProjectUpdated}
-      />
-
-      <DeleteProjectPanel slug={project.slug} />
     </section>
   );
 }
