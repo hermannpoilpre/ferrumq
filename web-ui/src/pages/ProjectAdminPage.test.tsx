@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { readSessionAuthorization } from "../auth/basic";
 import {
@@ -97,9 +97,19 @@ describe("ProjectAdminPage", () => {
         name: "Administration du projet",
       }),
     ).toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", {
+      name: "Fil d’Ariane",
+    });
     expect(
-      screen.getByRole("link", { name: /Retour au projet/ }),
+      within(breadcrumb).getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      within(breadcrumb).getByRole("link", { name: "Core API" }),
     ).toHaveAttribute("href", "/projects/core-api");
+    expect(within(breadcrumb).getByText("Administration")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(
       screen.getByRole("heading", { name: "Paramètres du projet" }),
     ).toBeInTheDocument();
@@ -422,9 +432,19 @@ describe("ProjectAdminPage", () => {
         name: "Projet introuvable",
       }),
     ).toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", {
+      name: "Fil d’Ariane",
+    });
     expect(
-      screen.getByRole("link", { name: /Retour au projet/ }),
+      within(breadcrumb).getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      within(breadcrumb).getByRole("link", { name: "core-api" }),
     ).toHaveAttribute("href", "/projects/core-api");
+    expect(within(breadcrumb).getByText("Administration")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(
       screen.queryByRole("heading", { name: "Paramètres du projet" }),
     ).not.toBeInTheDocument();

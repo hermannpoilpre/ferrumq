@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { projectDetailErrorMessage } from "../api/errors";
 import type { ProjectDetail, ProjectResponse, QualityGate } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import {
+  Breadcrumbs,
+  type BreadcrumbItem,
+} from "../components/Breadcrumbs";
 import { DeleteProjectPanel } from "../components/DeleteProjectPanel";
 import { ProjectSettingsPanel } from "../components/ProjectSettingsPanel";
 
@@ -61,10 +65,18 @@ export function ProjectAdminPage() {
     };
   }, [api, logout, reloadKey, slug]);
 
-  const backHref = slug
-    ? "/projects/" + encodeURIComponent(slug)
-    : "/projects";
-  const backLabel = slug ? "Retour au projet" : "Retour aux projets";
+  const projectLabel =
+    state.status === "success" ? state.project.name : (slug ?? "Projet");
+  const breadcrumbItems: BreadcrumbItem[] = [
+    { label: "Projets", to: "/projects" },
+  ];
+  if (slug) {
+    breadcrumbItems.push({
+      label: projectLabel,
+      to: "/projects/" + encodeURIComponent(slug),
+    });
+  }
+  breadcrumbItems.push({ label: "Administration" });
 
   function handleProjectUpdated(updated: ProjectResponse) {
     setState((current) =>
@@ -81,13 +93,7 @@ export function ProjectAdminPage() {
   if (state.status === "loading") {
     return (
       <section aria-label="Administration du projet" className="space-y-6">
-        <Link
-          to={backHref}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-        >
-          <span aria-hidden="true">←</span>
-          {backLabel}
-        </Link>
+        <Breadcrumbs items={breadcrumbItems} />
         <div
           role="status"
           aria-label="Chargement du projet"
@@ -106,13 +112,7 @@ export function ProjectAdminPage() {
   if (state.status === "notFound") {
     return (
       <section className="space-y-6">
-        <Link
-          to={backHref}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-        >
-          <span aria-hidden="true">←</span>
-          {backLabel}
-        </Link>
+        <Breadcrumbs items={breadcrumbItems} />
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center shadow-xl shadow-black/10">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
             Erreur 404
@@ -131,13 +131,7 @@ export function ProjectAdminPage() {
   if (state.status === "error") {
     return (
       <section className="space-y-6">
-        <Link
-          to={backHref}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-        >
-          <span aria-hidden="true">←</span>
-          {backLabel}
-        </Link>
+        <Breadcrumbs items={breadcrumbItems} />
         <div
           role="alert"
           className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-5 sm:p-6"
@@ -162,13 +156,7 @@ export function ProjectAdminPage() {
       aria-labelledby="project-admin-title"
       className="space-y-6"
     >
-      <Link
-        to={backHref}
-        className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-      >
-        <span aria-hidden="true">←</span>
-        {backLabel}
-      </Link>
+      <Breadcrumbs items={breadcrumbItems} />
 
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">

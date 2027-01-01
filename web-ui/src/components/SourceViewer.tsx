@@ -55,7 +55,7 @@ export function SourceViewer({
   const hasHighlights = highlights.length > 0;
 
   return (
-    <div className={compact ? "space-y-2" : "mt-4 space-y-4"}>
+    <div className={compact ? "space-y-2" : "space-y-4"}>
       {!compact ? (
         <>
           <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4">

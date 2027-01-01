@@ -9,6 +9,10 @@ import { ProjectDetailPage } from "./pages/ProjectDetailPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { QualityGatesPage } from "./pages/QualityGatesPage";
 import { ScanDetailPage } from "./pages/ScanDetailPage";
+import {
+  ScanCoverageDetailPage,
+  ScanIssueDetailPage,
+} from "./pages/ScanFindingDetailPage";
 
 export default function App() {
   return (
@@ -27,6 +31,14 @@ export default function App() {
             <Route
               path="/projects/:slug/scans/:scanId"
               element={<ScanDetailPage />}
+            />
+            <Route
+              path="/projects/:slug/scans/:scanId/issues/:issueId"
+              element={<ScanIssueDetailPage />}
+            />
+            <Route
+              path="/projects/:slug/scans/:scanId/coverage/:coverageId"
+              element={<ScanCoverageDetailPage />}
             />
             <Route path="/quality-gates" element={<QualityGatesPage />} />
             <Route path="*" element={<NotFoundPage />} />

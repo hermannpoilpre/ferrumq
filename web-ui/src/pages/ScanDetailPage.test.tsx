@@ -5,6 +5,7 @@ import {
   apiErrorResponse,
   jsonResponse,
   makeFileCoverage,
+  makeProjectDetail,
   makeScanDetail,
   makeScanIssue,
   makeSourceResponse,
@@ -30,6 +31,9 @@ function stubFetch(handler: FetchHandler) {
       const method = (init?.method ?? "GET").toUpperCase();
       const response = await handler(url, method, init);
       if (!response) {
+        if (isProjectUrl(url)) {
+          return jsonResponse(makeProjectDetail());
+        }
         throw new Error(
           "Unexpected fetch " + method + " " + url.pathname + url.search,
         );
@@ -47,6 +51,10 @@ function isScanUrl(url: URL): boolean {
 
 function isSourceUrl(url: URL): boolean {
   return url.pathname === "/api/v1/source";
+}
+
+function isProjectUrl(url: URL): boolean {
+  return url.pathname === "/api/v1/projects/core-api";
 }
 
 function scanDetailFixture() {
@@ -86,6 +94,13 @@ function renderScanPage() {
   });
 }
 
+function breadcrumbScope() {
+  const breadcrumb = screen.getByRole("navigation", {
+    name: "Fil d’Ariane",
+  });
+  return within(breadcrumb);
+}
+
 describe("ScanDetailPage", () => {
   it("affiche l’en-tête, les métriques globales, les onglets et le détail de la Quality Gate", async () => {
     let resolveScan: (response: Response) => void = () => undefined;
@@ -109,9 +124,16 @@ describe("ScanDetailPage", () => {
       level: 1,
       name: "Rapport d'analyse",
     });
+    const breadcrumb = breadcrumbScope();
     expect(
-      screen.getByRole("link", { name: /Retour au projet/ }),
+      breadcrumb.getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      await breadcrumb.findByRole("link", { name: "Core API" }),
     ).toHaveAttribute("href", "/projects/core-api");
+    expect(
+      breadcrumb.getByText("Scan feature/clean · abcdef1"),
+    ).toHaveAttribute("aria-current", "page");
 
     const header = heading.closest("header");
     expect(header).not.toBeNull();
@@ -174,9 +196,13 @@ describe("ScanDetailPage", () => {
     expect(coverageTab).toHaveTextContent("85,5 %");
 
     const issues = screen.getByRole("list", { name: "Problèmes détectés" });
-    const issue = within(issues).getByRole("button", {
+    const issue = within(issues).getByRole("link", {
       name: /clippy::unwrap_used/,
     });
+    expect(issue).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42/issues/issue-1",
+    );
     expect(within(issue).getByText("Avertissement")).toBeInTheDocument();
     expect(within(issue).getByText("clippy")).toBeInTheDocument();
     expect(
@@ -189,13 +215,69 @@ describe("ScanDetailPage", () => {
     const coverages = screen.getByRole("list", {
       name: "Couverture par fichier",
     });
-    const coverage = within(coverages).getByRole("button", {
+    const coverage = within(coverages).getByRole("link", {
       name: /src\/lib\.rs/,
     });
+    expect(coverage).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42/coverage/coverage-1",
+    );
     expect(within(coverage).getByText("85 %")).toBeInTheDocument();
     expect(within(coverage).getByText("90 %")).toBeInTheDocument();
     expect(within(coverage).getByText("85 / 100")).toBeInTheDocument();
     expect(within(coverage).getByText("2 non couvertes")).toBeInTheDocument();
+  });
+
+  it("affiche le fil d’Ariane complet de la page détail d’un scan", async () => {
+    let resolveScan: (response: Response) => void = () => undefined;
+    const scanPromise = new Promise<Response>((resolve) => {
+      resolveScan = resolve;
+    });
+    stubFetch((url) => {
+      if (isScanUrl(url)) {
+        return scanPromise;
+      }
+    });
+
+    renderApp({
+      initialPath:
+        "/projects/core-api/scans/scan-42?scope=diff&tab=coverage",
+      authenticated: true,
+    });
+
+    let breadcrumb = breadcrumbScope();
+    expect(
+      breadcrumb.getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      await breadcrumb.findByRole("link", { name: "Core API" }),
+    ).toHaveAttribute("href", "/projects/core-api");
+    expect(breadcrumb.getByText("Scan")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    resolveScan(jsonResponse(scanDetailFixture()));
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Rapport d'analyse",
+    });
+
+    breadcrumb = breadcrumbScope();
+    expect(
+      breadcrumb.getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      breadcrumb.getByRole("link", { name: "Core API" }),
+    ).toHaveAttribute("href", "/projects/core-api");
+    const currentItem = breadcrumb.getByText(
+      "Scan feature/clean · abcdef1",
+    );
+    expect(currentItem).toHaveAttribute("aria-current", "page");
+    expect(currentItem).toHaveAttribute("title", "abcdef1234567890");
+    expect(
+      breadcrumb.queryByRole("link", { name: /Scan feature\/clean/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("adapte les métriques, les onglets et les listes au périmètre du diff", async () => {
@@ -273,10 +355,13 @@ describe("ScanDetailPage", () => {
     ).toHaveTextContent("90 %");
     const issues = screen.getByRole("list", { name: "Problèmes détectés" });
     expect(
-      within(issues).getByRole("button", { name: /rule\.nouveau/ }),
-    ).toBeInTheDocument();
+      within(issues).getByRole("link", { name: /rule\.nouveau/ }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42/issues/issue-new?scope=diff",
+    );
     expect(
-      within(issues).queryByRole("button", { name: /rule\.ancien/ }),
+      within(issues).queryByRole("link", { name: /rule\.ancien/ }),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Couverture de code/ }));
@@ -284,11 +369,15 @@ describe("ScanDetailPage", () => {
       name: "Couverture par fichier",
     });
     expect(
-      within(coverages).queryByRole("button", { name: /src\/old\.rs/ }),
+      within(coverages).queryByRole("link", { name: /src\/old\.rs/ }),
     ).not.toBeInTheDocument();
-    const diffCoverage = within(coverages).getByRole("button", {
+    const diffCoverage = within(coverages).getByRole("link", {
       name: /src\/lib\.rs/,
     });
+    expect(diffCoverage).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42/coverage/coverage-1?scope=diff",
+    );
     expect(within(diffCoverage).getByText("1 non couverte")).toBeInTheDocument();
     expect(within(diffCoverage).getByText("90 %")).toBeInTheDocument();
     expect(within(diffCoverage).getByText("85 / 100")).toBeInTheDocument();
@@ -300,11 +389,11 @@ describe("ScanDetailPage", () => {
       name: "Couverture par fichier",
     });
     expect(
-      within(coverages).getByRole("button", { name: /src\/old\.rs/ }),
+      within(coverages).getByRole("link", { name: /src\/old\.rs/ }),
     ).toBeInTheDocument();
     expect(
       within(
-        within(coverages).getByRole("button", { name: /src\/lib\.rs/ }),
+        within(coverages).getByRole("link", { name: /src\/lib\.rs/ }),
       ).getByText("2 non couvertes"),
     ).toBeInTheDocument();
   });
@@ -370,11 +459,7 @@ describe("ScanDetailPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("ouvre le détail d’un problème, charge le code source et restaure le focus avec Échap", async () => {
-    let resolveSource: (response: Response) => void = () => undefined;
-    const sourcePromise = new Promise<Response>((resolve) => {
-      resolveSource = resolve;
-    });
+  it("navigue vers la page de détail d’un problème sans ouvrir de popup", async () => {
     const sourceRequests: URL[] = [];
     stubFetch((url) => {
       if (isScanUrl(url)) {
@@ -382,51 +467,28 @@ describe("ScanDetailPage", () => {
       }
       if (isSourceUrl(url)) {
         sourceRequests.push(url);
-        return sourcePromise;
+        return jsonResponse(makeSourceResponse());
       }
     });
 
     renderScanPage();
-    const issue = await screen.findByRole("button", {
+    const issue = await screen.findByRole("link", {
       name: /clippy::unwrap_used/,
     });
-    issue.focus();
     fireEvent.click(issue);
 
-    const dialog = screen.getByRole("dialog", { name: "src/lib.rs" });
-    expect(dialog).toHaveFocus();
-    expect(within(dialog).getByText("Détail du problème")).toBeInTheDocument();
-    expect(within(dialog).getByText("Avertissement")).toBeInTheDocument();
-    expect(within(dialog).getByText("Nouveau code")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("clippy · clippy::unwrap_used · ligne 12"),
+      await screen.findByRole("heading", { level: 1, name: "src/lib.rs" }),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
-      within(dialog).getByText("Évitez unwrap() dans le code de production."),
+      await screen.findByRole("list", { name: "Code source" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("status", { name: "Chargement du code source" }),
-    ).toHaveTextContent("Chargement du code source…");
     expect(sourceRequests[0]?.searchParams.get("scanId")).toBe("scan-42");
     expect(sourceRequests[0]?.searchParams.get("filePath")).toBe("src/lib.rs");
-
-    resolveSource(jsonResponse(makeSourceResponse()));
-    const codeList = await within(dialog).findByRole("list", {
-      name: "Code source",
-    });
-    expect(within(codeList).getByText("fn main() {")).toBeInTheDocument();
-    expect(within(codeList).getByText("Ada Lovelace")).toBeInTheDocument();
-    expect(within(codeList).getByText("a1b2c3d")).toBeInTheDocument();
-    expect(
-      within(codeList).getByTitle("Ligne concernée par le problème"),
-    ).toHaveTextContent(/12/);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(issue).toHaveFocus();
   });
 
-  it("affiche la popup de couverture avec les lignes du diff puis celles du rapport global", async () => {
+  it("conserve le périmètre diff et l’onglet couverture dans les liens et le fil d’Ariane", async () => {
     const detail = scanDetailFixture();
     detail.fileCoverages = [
       makeFileCoverage({
@@ -443,61 +505,41 @@ describe("ScanDetailPage", () => {
       }
     });
 
-    renderScanPage();
-    await screen.findByRole("heading", {
-      level: 1,
-      name: "Rapport d'analyse",
+    renderApp({
+      initialPath:
+        "/projects/core-api/scans/scan-42?scope=diff&tab=coverage",
+      authenticated: true,
     });
-    fireEvent.click(screen.getByRole("switch", {
-      name: "Afficher uniquement le nouveau code",
-    }));
-    fireEvent.click(screen.getByRole("tab", { name: /Couverture de code/ }));
-    const coverageRow = screen.getByRole("button", { name: /src\/lib\.rs/ });
+    const coverageRow = await screen.findByRole("link", {
+      name: /src\/lib\.rs/,
+    });
+    expect(coverageRow).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42/coverage/coverage-1?scope=diff",
+    );
     fireEvent.click(coverageRow);
 
-    let dialog = await screen.findByRole("dialog", { name: "src/lib.rs" });
-    const diffCodeList = await within(dialog).findByRole("list", {
-      name: "Code source",
-    });
-    expect(within(dialog).getByText("Détail de couverture")).toBeInTheDocument();
-    expect(within(dialog).getByText("Nouveau code")).toBeInTheDocument();
-    expect(within(dialog).getByText("Couverture 90 %")).toBeInTheDocument();
-    expect(within(dialog).getByText("1 ligne non couverte")).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 1, name: "src/lib.rs" });
+    const breadcrumb = breadcrumbScope();
     expect(
-      within(dialog).getByText("Lignes non couvertes du diff : 16"),
-    ).toBeInTheDocument();
-    const diffHighlights = within(diffCodeList).getAllByTitle(
-      "Ligne non couverte du nouveau code",
-    );
-    expect(diffHighlights).toHaveLength(1);
-    expect(diffHighlights[0]).toHaveTextContent(/16/);
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Fermer" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("switch", {
-      name: "Afficher le rapport global",
-    }));
-    fireEvent.click(screen.getByRole("button", { name: /src\/lib\.rs/ }));
-    dialog = await screen.findByRole("dialog", { name: "src/lib.rs" });
-    const globalCodeList = await within(dialog).findByRole("list", {
-      name: "Code source",
-    });
+      breadcrumb.getByRole("link", { name: "Core API" }),
+    ).toHaveAttribute("href", "/projects/core-api");
     expect(
-      within(dialog).getByText("Lignes non couvertes : 12, 18"),
-    ).toBeInTheDocument();
-    expect(within(dialog).queryByText("Nouveau code")).not.toBeInTheDocument();
-    const globalHighlights = within(globalCodeList).getAllByTitle(
-      "Ligne non couverte",
+      breadcrumb.getByRole("link", { name: /Scan feature\/clean/ }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42?scope=diff",
     );
-    expect(globalHighlights).toHaveLength(2);
-    expect(globalHighlights[0]).toHaveTextContent(/12/);
-    expect(globalHighlights[1]).toHaveTextContent(/18/);
-
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Fermer la popup" }),
+    expect(
+      breadcrumb.getByRole("link", { name: "Couverture de code" }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/core-api/scans/scan-42?scope=diff&tab=coverage",
     );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(breadcrumb.getByText("Détail du fichier")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("affiche les libellés de repli, les localisations et les cas limites de couverture", async () => {
@@ -577,19 +619,19 @@ describe("ScanDetailPage", () => {
     ).toBeInTheDocument();
 
     const issues = screen.getByRole("list", { name: "Problèmes détectés" });
-    const issueWithoutLine = within(issues).getByRole("button", {
+    const issueWithoutLine = within(issues).getByRole("link", {
       name: /rule\.no-line/,
     });
     expect(within(issueWithoutLine).getByText("Erreur")).toBeInTheDocument();
     expect(within(issueWithoutLine).getByText("README.md")).toBeInTheDocument();
 
-    const issueRange = within(issues).getByRole("button", {
+    const issueRange = within(issues).getByRole("link", {
       name: /rule\.range/,
     });
     expect(within(issueRange).getByText("Note")).toBeInTheDocument();
     expect(within(issueRange).getByText("src/lib.rs:4-8")).toBeInTheDocument();
 
-    const issueBlank = within(issues).getByRole("button", {
+    const issueBlank = within(issues).getByRole("link", {
       name: /rule\.blank/,
     });
     expect(within(issueBlank).getByText("INFO")).toBeInTheDocument();
@@ -599,14 +641,14 @@ describe("ScanDetailPage", () => {
     const coverages = screen.getByRole("list", {
       name: "Couverture par fichier",
     });
-    const emptyCoverage = within(coverages).getByRole("button", {
+    const emptyCoverage = within(coverages).getByRole("link", {
       name: /src\/empty\.rs/,
     });
     expect(within(emptyCoverage).getAllByText("—")).toHaveLength(2);
     expect(within(emptyCoverage).getByText("0 / 0")).toBeInTheDocument();
     expect(within(emptyCoverage).getByText("Aucune ligne")).toBeInTheDocument();
 
-    const fullCoverage = within(coverages).getByRole("button", {
+    const fullCoverage = within(coverages).getByRole("link", {
       name: /src\/full\.rs/,
     });
     expect(within(fullCoverage).getByText("100 %")).toBeInTheDocument();
@@ -615,75 +657,6 @@ describe("ScanDetailPage", () => {
     expect(
       within(fullCoverage).getByText("100 % couvert"),
     ).toBeInTheDocument();
-  });
-
-  it("déconnecte lorsque le chargement du code source renvoie 401", async () => {
-    stubFetch((url) => {
-      if (isScanUrl(url)) {
-        return jsonResponse(scanDetailFixture());
-      }
-      if (isSourceUrl(url)) {
-        return apiErrorResponse(
-          401,
-          "unauthorized",
-          "invalid admin credentials",
-        );
-      }
-    });
-
-    renderScanPage();
-    const coverageTab = await screen.findByRole("tab", {
-      name: /Couverture de code/,
-    });
-    fireEvent.click(coverageTab);
-    fireEvent.click(
-      screen.getByRole("button", { name: /src\/lib\.rs/ }),
-    );
-
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Connexion" }),
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(readSessionAuthorization()).toBeNull();
-    });
-  });
-
-  it("affiche l’erreur du fournisseur dans la popup et permet de réessayer", async () => {
-    let sourceCalls = 0;
-    stubFetch((url) => {
-      if (isScanUrl(url)) {
-        return jsonResponse(scanDetailFixture());
-      }
-      if (isSourceUrl(url)) {
-        sourceCalls += 1;
-        if (sourceCalls === 1) {
-          return apiErrorResponse(
-            503,
-            "service_unavailable",
-            "SCM source provider is not configured",
-          );
-        }
-        return jsonResponse(makeSourceResponse());
-      }
-    });
-
-    renderScanPage();
-    fireEvent.click(
-      await screen.findByRole("button", { name: /src\/lib\.rs/ }),
-    );
-
-    const dialog = screen.getByRole("dialog", { name: "src/lib.rs" });
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "La récupération du code source n’est pas disponible : aucune forge SCM n’est configurée sur le serveur.",
-    );
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Réessayer" }),
-    );
-
-    expect(
-      await within(dialog).findByRole("list", { name: "Code source" }),
-    ).toBeInTheDocument();
-    expect(sourceCalls).toBe(2);
   });
 
   it("affiche un état introuvable pour un scan inconnu", async () => {
@@ -701,9 +674,17 @@ describe("ScanDetailPage", () => {
         name: "Scan introuvable",
       }),
     ).toBeInTheDocument();
+    const breadcrumb = breadcrumbScope();
     expect(
-      screen.getByRole("link", { name: /Retour au projet/ }),
+      breadcrumb.getByRole("link", { name: "Projets" }),
+    ).toHaveAttribute("href", "/projects");
+    expect(
+      await breadcrumb.findByRole("link", { name: "Core API" }),
     ).toHaveAttribute("href", "/projects/core-api");
+    expect(breadcrumb.getByText("Scan introuvable")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("affiche une erreur de chargement et relance la requête du scan", async () => {

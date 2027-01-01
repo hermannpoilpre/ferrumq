@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import type { FileCoverage } from "../../api/types";
 import { formatPercent } from "../../lib/format";
 import type { ScanScope } from "./ScanHeader";
@@ -31,11 +32,11 @@ const badgeTone: Record<Tone, string> = {
 export function ScanCoveragePanel({
   fileCoverages,
   scope,
-  onSelectCoverage,
+  getCoverageHref,
 }: {
   fileCoverages: FileCoverage[];
   scope: ScanScope;
-  onSelectCoverage: (coverage: FileCoverage) => void;
+  getCoverageHref: (coverage: FileCoverage) => string;
 }) {
   const isDiff = scope === "diff";
   const scopeLabel = isDiff ? "Vue du diff" : "Vue globale";
@@ -107,9 +108,8 @@ export function ScanCoveragePanel({
               percent === null ? 0 : Math.min(100, Math.max(0, percent));
             return (
               <li key={coverage.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectCoverage(coverage)}
+                <Link
+                  to={getCoverageHref(coverage)}
                   className={
                     "grid w-full grid-cols-[minmax(0,1fr)_16px] items-start gap-x-3 gap-y-2 px-3 py-3 text-left transition-colors hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300 lg:items-center lg:gap-x-2 lg:gap-y-0 lg:py-2.5 " +
                     coverageGridColumns
@@ -175,7 +175,7 @@ export function ScanCoveragePanel({
                   >
                     ›
                   </span>
-                </button>
+                </Link>
               </li>
             );
           })}

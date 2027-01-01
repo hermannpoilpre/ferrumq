@@ -8,6 +8,7 @@ import {
 } from "../api/errors";
 import type { ProjectDetail, QualityGate, ScanSummary } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { Breadcrumbs } from "../components/Breadcrumbs";
 import { ScanStatusBadge } from "../components/ScanStatusBadge";
 import {
   formatCompactDateTime,
@@ -47,18 +48,6 @@ const secondaryButtonClass =
 
 const adminButtonClass =
   "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950/60 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200";
-
-function BackToProjects() {
-  return (
-    <Link
-      to="/projects"
-      className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-    >
-      <span aria-hidden="true">←</span>
-      Retour aux projets
-    </Link>
-  );
-}
 
 function BranchIcon({ className = "" }: { className?: string }) {
   return (
@@ -437,10 +426,17 @@ export function ProjectDetailPage() {
     setReloadKey((key) => key + 1);
   }
 
+  const projectLabel =
+    state.status === "success" ? state.project.name : (slug ?? "Projet");
+  const breadcrumbItems = [
+    { label: "Projets", to: "/projects" },
+    { label: projectLabel },
+  ];
+
   if (state.status === "loading") {
     return (
       <section aria-label="Détail du projet" className="space-y-6">
-        <BackToProjects />
+        <Breadcrumbs items={breadcrumbItems} />
         <div
           role="status"
           aria-label="Chargement du projet"
@@ -459,7 +455,7 @@ export function ProjectDetailPage() {
   if (state.status === "notFound") {
     return (
       <section className="space-y-6">
-        <BackToProjects />
+        <Breadcrumbs items={breadcrumbItems} />
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center shadow-xl shadow-black/10">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
             Erreur 404
@@ -478,7 +474,7 @@ export function ProjectDetailPage() {
   if (state.status === "error") {
     return (
       <section className="space-y-6">
-        <BackToProjects />
+        <Breadcrumbs items={breadcrumbItems} />
         <div
           role="alert"
           className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-5 sm:p-6"
@@ -518,7 +514,7 @@ export function ProjectDetailPage() {
 
   return (
     <section aria-labelledby="project-detail-title" className="space-y-6">
-      <BackToProjects />
+      <Breadcrumbs items={breadcrumbItems} />
 
       <header className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 shadow-xl shadow-black/10 sm:p-6">
         <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">

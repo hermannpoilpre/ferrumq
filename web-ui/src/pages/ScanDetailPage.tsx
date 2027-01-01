@@ -1,9 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useId, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import { scanDetailErrorMessage, sourceErrorMessage } from "../api/errors";
+import { scanDetailErrorMessage } from "../api/errors";
 import type { ScanDetail } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import {
+  Breadcrumbs,
+  type BreadcrumbItem,
+} from "../components/Breadcrumbs";
 import { ScanCoveragePanel } from "../components/scan/ScanCoveragePanel";
 import { ScanHeader, type ScanScope } from "../components/scan/ScanHeader";
 import { ScanIssuesPanel } from "../components/scan/ScanIssuesPanel";
@@ -11,13 +15,15 @@ import {
   ScanResultsTabs,
   type ScanResultTab,
 } from "../components/scan/ScanResultsTabs";
-import {
-  ScanSourceDialog,
-  type DetailSelection,
-  type SourceLoadState,
-} from "../components/scan/ScanSourceDialog";
 import { ScanSummaryCards } from "../components/scan/ScanSummaryCards";
-import { formatPercent } from "../lib/format";
+import { useProjectName } from "../hooks/useProjectName";
+import { formatPercent, shortCommit } from "../lib/format";
+import {
+  projectHref,
+  projectsHref,
+  scanCoverageHref,
+  scanIssueHref,
+} from "../lib/paths";
 
 type ScanState =
   | { status: "loading" }
@@ -25,31 +31,14 @@ type ScanState =
   | { status: "error"; message: string }
   | { status: "success"; scan: ScanDetail };
 
-function BackToProject({ slug }: { slug?: string }) {
-  return (
-    <Link
-      to={slug ? "/projects/" + encodeURIComponent(slug) : "/projects"}
-      className="inline-flex items-center gap-2 text-sm font-medium text-slate-300 transition-colors hover:text-amber-200"
-    >
-      <span aria-hidden="true">←</span>
-      {slug ? "Retour au projet" : "Retour aux projets"}
-    </Link>
-  );
-}
-
 export function ScanDetailPage() {
   const { slug, scanId } = useParams();
   const { api, logout } = useAuth();
+  const projectName = useProjectName(slug);
+  const [searchParams, setSearchParams] = useSearchParams();
   const idPrefix = useId();
   const [state, setState] = useState<ScanState>({ status: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
-  const [scope, setScope] = useState<ScanScope>("global");
-  const [activeTab, setActiveTab] = useState<ScanResultTab>("issues");
-  const [detail, setDetail] = useState<DetailSelection | null>(null);
-  const [sourceState, setSourceState] = useState<SourceLoadState>({
-    status: "idle",
-  });
-  const sourceRequestId = useRef(0);
   const titleId = idPrefix + "-title";
   const issuesTabId = idPrefix + "-tab-issues";
   const coverageTabId = idPrefix + "-tab-coverage";
@@ -58,12 +47,7 @@ export function ScanDetailPage() {
 
   useEffect(() => {
     let cancelled = false;
-    sourceRequestId.current += 1;
     setState({ status: "loading" });
-    setScope("global");
-    setActiveTab("issues");
-    setDetail(null);
-    setSourceState({ status: "idle" });
 
     if (!slug || !scanId) {
       setState({ status: "notFound" });
@@ -94,54 +78,26 @@ export function ScanDetailPage() {
 
     return () => {
       cancelled = true;
-      sourceRequestId.current += 1;
     };
   }, [api, logout, reloadKey, scanId, slug]);
 
-  function loadSource(selection: DetailSelection) {
-    if (!scanId) {
-      return;
-    }
-    const requestId = ++sourceRequestId.current;
-    const filePath =
-      selection.kind === "issue"
-        ? selection.issue.filePath
-        : selection.coverage.filePath;
-    setDetail(selection);
-    setSourceState({ status: "loading" });
-    api.getSource(scanId, filePath).then(
-      (source) => {
-        if (requestId !== sourceRequestId.current) {
-          return;
-        }
-        setSourceState({ status: "success", source });
-      },
-      (error: unknown) => {
-        if (requestId !== sourceRequestId.current) {
-          return;
-        }
-        if (error instanceof ApiError && error.status === 401) {
-          logout();
-          return;
-        }
-        setSourceState({
-          status: "error",
-          message: sourceErrorMessage(error),
-        });
-      },
-    );
-  }
-
-  function closeDetail() {
-    sourceRequestId.current += 1;
-    setDetail(null);
-    setSourceState({ status: "idle" });
+  const projectLabel = projectName ?? slug ?? "Projet";
+  const baseBreadcrumbItems: BreadcrumbItem[] = [
+    { label: "Projets", to: projectsHref() },
+  ];
+  if (slug) {
+    baseBreadcrumbItems.push({
+      label: projectLabel,
+      to: projectHref(slug),
+    });
   }
 
   if (state.status === "loading") {
     return (
-      <section aria-label="Rapport de scan" className="space-y-6">
-        <BackToProject slug={slug} />
+      <section aria-label="Rapport de scan" className="space-y-5">
+        <Breadcrumbs
+          items={[...baseBreadcrumbItems, { label: "Scan" }]}
+        />
         <div
           role="status"
           aria-label="Chargement du scan"
@@ -159,8 +115,10 @@ export function ScanDetailPage() {
 
   if (state.status === "notFound") {
     return (
-      <section className="space-y-6">
-        <BackToProject slug={slug} />
+      <section className="space-y-5">
+        <Breadcrumbs
+          items={[...baseBreadcrumbItems, { label: "Scan introuvable" }]}
+        />
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center shadow-xl shadow-black/10">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">
             Erreur 404
@@ -178,8 +136,8 @@ export function ScanDetailPage() {
 
   if (state.status === "error") {
     return (
-      <section className="space-y-6">
-        <BackToProject slug={slug} />
+      <section className="space-y-5">
+        <Breadcrumbs items={[...baseBreadcrumbItems, { label: "Scan" }]} />
         <div
           role="alert"
           className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-5 sm:p-6"
@@ -198,7 +156,13 @@ export function ScanDetailPage() {
   }
 
   const scan = state.scan;
-  const isDiff = scope === "diff" && scan.hasDiff;
+  const requestedScope: ScanScope =
+    searchParams.get("scope") === "diff" ? "diff" : "global";
+  const scope: ScanScope =
+    requestedScope === "diff" && scan.hasDiff ? "diff" : "global";
+  const activeTab: ScanResultTab =
+    searchParams.get("tab") === "coverage" ? "coverage" : "issues";
+  const isDiff = scope === "diff";
   const visibleIssues = isDiff
     ? scan.issues.filter((issue) => issue.isOnNewCode)
     : scan.issues;
@@ -211,29 +175,49 @@ export function ScanDetailPage() {
   const activePanelId =
     activeTab === "issues" ? issuesPanelId : coveragePanelId;
   const activeTabId = activeTab === "issues" ? issuesTabId : coverageTabId;
-  const dialogKey = detail
-    ? detail.kind === "issue"
-      ? "issue-" + detail.issue.id
-      : "coverage-" + detail.coverage.id
-    : "";
+  const projectSlug = slug ?? "";
+  const scanCrumb: BreadcrumbItem = {
+    label: "Scan " + scan.branch + " · " + shortCommit(scan.commitSha),
+    title: scan.commitSha,
+  };
+
+  function changeScope(nextScope: ScanScope) {
+    const params = new URLSearchParams(searchParams);
+    if (nextScope === "diff") {
+      params.set("scope", "diff");
+    } else {
+      params.delete("scope");
+    }
+    setSearchParams(params, { replace: true });
+  }
+
+  function changeTab(nextTab: ScanResultTab) {
+    const params = new URLSearchParams(searchParams);
+    if (nextTab === "coverage") {
+      params.set("tab", "coverage");
+    } else {
+      params.delete("tab");
+    }
+    setSearchParams(params, { replace: true });
+  }
 
   return (
     <section aria-labelledby={titleId} className="space-y-5">
-      <BackToProject slug={slug} />
+      <Breadcrumbs items={[...baseBreadcrumbItems, scanCrumb]} />
 
       <ScanHeader
         scan={scan}
         slug={slug}
         titleId={titleId}
         scope={scope}
-        onScopeChange={setScope}
+        onScopeChange={changeScope}
       />
 
       <ScanSummaryCards scan={scan} scope={scope} />
 
       <ScanResultsTabs
         activeTab={activeTab}
-        onChange={setActiveTab}
+        onChange={changeTab}
         issueCount={visibleIssues.length}
         coverageLabel={coverageLabel}
         issuesTabId={issuesTabId}
@@ -253,30 +237,20 @@ export function ScanDetailPage() {
           <ScanIssuesPanel
             issues={visibleIssues}
             scope={scope}
-            onSelectIssue={(issue) => loadSource({ kind: "issue", issue })}
+            getIssueHref={(issue) =>
+              scanIssueHref(projectSlug, scan.id, issue.id, { scope })
+            }
           />
         ) : (
           <ScanCoveragePanel
             fileCoverages={visibleCoverages}
             scope={scope}
-            onSelectCoverage={(coverage) =>
-              loadSource({ kind: "coverage", coverage })
+            getCoverageHref={(coverage) =>
+              scanCoverageHref(projectSlug, scan.id, coverage.id, { scope })
             }
           />
         )}
       </div>
-
-      {detail ? (
-        <ScanSourceDialog
-          key={dialogKey}
-          detail={detail}
-          scope={scope}
-          hasDiff={scan.hasDiff}
-          sourceState={sourceState}
-          onRetry={() => loadSource(detail)}
-          onClose={closeDetail}
-        />
-      ) : null}
     </section>
   );
 }

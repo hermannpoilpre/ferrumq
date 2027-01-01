@@ -1,4 +1,5 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 
 function navClass({ isActive }: { isActive: boolean }): string {
@@ -12,6 +13,11 @@ function navClass({ isActive }: { isActive: boolean }): string {
 
 export function AppLayout() {
   const { logout } = useAuth();
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">

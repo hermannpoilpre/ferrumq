@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import type { ScanIssue } from "../../api/types";
 import type { ScanScope } from "./ScanHeader";
 import { issueLocation, severityMeta, type Tone } from "./scanUtils";
@@ -24,11 +25,11 @@ const severityDot: Record<Tone, string> = {
 export function ScanIssuesPanel({
   issues,
   scope,
-  onSelectIssue,
+  getIssueHref,
 }: {
   issues: ScanIssue[];
   scope: ScanScope;
-  onSelectIssue: (issue: ScanIssue) => void;
+  getIssueHref: (issue: ScanIssue) => string;
 }) {
   const scopeLabel = scope === "diff" ? "Vue du diff" : "Vue globale";
   const countLabel =
@@ -75,9 +76,8 @@ export function ScanIssuesPanel({
             const severity = severityMeta(issue.severity);
             return (
               <li key={issue.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectIssue(issue)}
+                <Link
+                  to={getIssueHref(issue)}
                   className={
                     "grid w-full grid-cols-[minmax(0,1fr)_16px] items-start gap-x-3 gap-y-1.5 px-3 py-3 text-left transition-colors hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300 lg:items-center lg:gap-x-2 lg:gap-y-0 lg:py-2.5 " +
                     issueGridColumns
@@ -121,7 +121,7 @@ export function ScanIssuesPanel({
                   >
                     ›
                   </span>
-                </button>
+                </Link>
               </li>
             );
           })}

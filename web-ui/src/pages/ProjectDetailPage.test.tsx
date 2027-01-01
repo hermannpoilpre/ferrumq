@@ -154,9 +154,16 @@ describe("ProjectDetailPage", () => {
     expect(
       headerScope.getByRole("link", { name: /Administration/ }),
     ).toHaveAttribute("href", "/projects/core-api/admin");
+    const breadcrumb = screen.getByRole("navigation", {
+      name: "Fil d’Ariane",
+    });
     expect(
-      screen.getByRole("link", { name: /Retour aux projets/ }),
+      within(breadcrumb).getByRole("link", { name: "Projets" }),
     ).toHaveAttribute("href", "/projects");
+    expect(within(breadcrumb).getByText("Core API")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(screen.queryByText("acme/core-api")).not.toBeInTheDocument();
 
     const table = screen.getByRole("table", {
@@ -505,9 +512,16 @@ describe("ProjectDetailPage", () => {
     expect(
       screen.getByText("Le projet demandé n’existe pas ou a été supprimé."),
     ).toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", {
+      name: "Fil d’Ariane",
+    });
     expect(
-      screen.getByRole("link", { name: /Retour aux projets/ }),
+      within(breadcrumb).getByRole("link", { name: "Projets" }),
     ).toHaveAttribute("href", "/projects");
+    expect(within(breadcrumb).getByText("core-api")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(
       screen.queryByRole("heading", { name: "Paramètres du projet" }),
     ).not.toBeInTheDocument();
