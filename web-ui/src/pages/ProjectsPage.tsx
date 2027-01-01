@@ -18,6 +18,86 @@ const secondaryButtonClass =
 const secondaryLinkClass =
   "inline-flex items-center justify-center rounded-md border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200";
 
+type ProjectSort = "name" | "coverage" | "errors";
+
+function compareProjectNames(a: ProjectListItem, b: ProjectListItem): number {
+  const byName = a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
+  return byName !== 0
+    ? byName
+    : a.slug.localeCompare(b.slug, "fr", { sensitivity: "base" });
+}
+
+function filterAndSortProjects(
+  projects: ProjectListItem[],
+  query: string,
+  sortOrder: ProjectSort,
+): ProjectListItem[] {
+  const normalizedQuery = query.trim().toLocaleLowerCase("fr");
+  const filtered = normalizedQuery
+    ? projects.filter((project) => {
+        const name = project.name.toLocaleLowerCase("fr");
+        const slug = project.slug.toLocaleLowerCase("fr");
+        return (
+          name.includes(normalizedQuery) || slug.includes(normalizedQuery)
+        );
+      })
+    : projects;
+
+  return [...filtered].sort((a, b) => {
+    if (sortOrder === "name") {
+      return compareProjectNames(a, b);
+    }
+
+    if (sortOrder === "coverage") {
+      const aCoverage = a.lastScan?.coveragePercent ?? null;
+      const bCoverage = b.lastScan?.coveragePercent ?? null;
+      if (aCoverage === null && bCoverage === null) {
+        return compareProjectNames(a, b);
+      }
+      if (aCoverage === null) {
+        return 1;
+      }
+      if (bCoverage === null) {
+        return -1;
+      }
+      if (aCoverage !== bCoverage) {
+        return bCoverage - aCoverage;
+      }
+      return compareProjectNames(a, b);
+    }
+
+    const aErrors = a.lastScan ? a.lastScan.issueCounts.error : null;
+    const bErrors = b.lastScan ? b.lastScan.issueCounts.error : null;
+    if (aErrors === null && bErrors === null) {
+      return compareProjectNames(a, b);
+    }
+    if (aErrors === null) {
+      return 1;
+    }
+    if (bErrors === null) {
+      return -1;
+    }
+    if (aErrors !== bErrors) {
+      return aErrors - bErrors;
+    }
+    return compareProjectNames(a, b);
+  });
+}
+
+function projectCountLabel(total: number, shown: number): string {
+  if (total === 0) {
+    return "Aucun projet suivi";
+  }
+  if (shown === total) {
+    return total === 1 ? "1 projet suivi" : total + " projets suivis";
+  }
+  return (
+    shown +
+    (shown === 1 ? " projet affiché sur " : " projets affichés sur ") +
+    total
+  );
+}
+
 function LoadingState() {
   return (
     <div
@@ -73,6 +153,30 @@ function EmptyState() {
   );
 }
 
+function FilteredEmptyState({
+  query,
+  onClear,
+}: {
+  query: string;
+  onClear: () => void;
+}) {
+  return (
+    <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-8 text-center">
+      <h2 className="text-lg font-semibold text-white">Aucun projet trouvé</h2>
+      <p className="mt-2 text-sm text-slate-300">
+        Aucun projet ne correspond à « {query.trim()} ».
+      </p>
+      <button
+        type="button"
+        onClick={onClear}
+        className="mt-4 inline-flex items-center justify-center rounded-md border border-slate-700 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200"
+      >
+        Effacer le filtre
+      </button>
+    </div>
+  );
+}
+
 function LastScanSummary({
   lastScan,
   scanHref,
@@ -118,7 +222,7 @@ function LastScanSummary({
         </Link>
       </div>
 
-      <ScanMetrics scan={lastScan} className="mt-4" />
+      <ScanMetrics scan={lastScan} className="mt-4" showNewCode={false} />
     </div>
   );
 }
@@ -199,6 +303,10 @@ export function ProjectsPage() {
   const { api, logout } = useAuth();
   const [state, setState] = useState<ProjectsState>({ status: "loading" });
   const [refreshKey, setRefreshKey] = useState(0);
+  const [query, setQuery] = useState("");
+  const [sortOrder, setSortOrder] = useState<ProjectSort>("name");
+  const filterInputId = useId();
+  const sortSelectId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -234,13 +342,15 @@ export function ProjectsPage() {
     setRefreshKey((key) => key + 1);
   }
 
+  const totalProjects =
+    state.status === "success" ? state.projects.length : 0;
+  const visibleProjects =
+    state.status === "success"
+      ? filterAndSortProjects(state.projects, query, sortOrder)
+      : [];
   const countLabel =
     state.status === "success"
-      ? state.projects.length === 0
-        ? "Aucun projet suivi"
-        : state.projects.length === 1
-          ? "1 projet suivi"
-          : state.projects.length + " projets suivis"
+      ? projectCountLabel(totalProjects, visibleProjects.length)
       : null;
 
   return (
@@ -283,14 +393,68 @@ export function ProjectsPage() {
           <p className="text-sm text-slate-400" aria-live="polite">
             {countLabel}
           </p>
-          {state.projects.length === 0 ? (
+          {totalProjects > 0 ? (
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4 md:flex-row md:items-end">
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor={filterInputId}
+                  className="block text-xs font-medium uppercase tracking-wide text-slate-400"
+                >
+                  Filtrer par nom ou slug
+                </label>
+                <input
+                  id={filterInputId}
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Nom ou slug du projet"
+                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                />
+              </div>
+              <div className="w-full md:w-64">
+                <label
+                  htmlFor={sortSelectId}
+                  className="block text-xs font-medium uppercase tracking-wide text-slate-400"
+                >
+                  Trier les projets
+                </label>
+                <select
+                  id={sortSelectId}
+                  value={sortOrder}
+                  onChange={(event) =>
+                    setSortOrder(event.target.value as ProjectSort)
+                  }
+                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-amber-400/60 focus:outline-none"
+                >
+                  <option value="name">Nom (A→Z)</option>
+                  <option value="coverage">Couverture (décroissante)</option>
+                  <option value="errors">Erreurs (croissantes)</option>
+                </select>
+              </div>
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className={secondaryButtonClass + " shrink-0"}
+                >
+                  Effacer
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {totalProjects === 0 ? (
             <EmptyState />
+          ) : visibleProjects.length === 0 ? (
+            <FilteredEmptyState
+              query={query}
+              onClear={() => setQuery("")}
+            />
           ) : (
             <ul
               aria-label="Liste des projets"
-              className="grid gap-4 xl:grid-cols-2"
+              className="grid gap-4 md:grid-cols-2"
             >
-              {state.projects.map((project) => (
+              {visibleProjects.map((project) => (
                 <li key={project.id}>
                   <ProjectCard project={project} />
                 </li>

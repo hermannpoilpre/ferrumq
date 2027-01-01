@@ -126,9 +126,12 @@ describe("ProjectsPage", () => {
     expect(coverage).toHaveTextContent("85,5 %");
     expect(coverage).toHaveTextContent("855 / 1000 lignes");
 
-    const newCode = within(core).getByRole("group", { name: "Nouveau code" });
-    expect(newCode).toHaveTextContent("91,2 %");
-    expect(newCode).toHaveTextContent("36 / 40 lignes");
+    expect(
+      within(core).queryByRole("group", { name: "Nouveau code" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(core).queryByRole("group", { name: "Nouvelles issues" }),
+    ).not.toBeInTheDocument();
 
     const issues = within(core).getByRole("group", { name: "Issues" });
     expect(within(issues).getByText("Erreurs")).toBeInTheDocument();
@@ -137,13 +140,6 @@ describe("ProjectsPage", () => {
     expect(within(issues).getByText("3")).toBeInTheDocument();
     expect(within(issues).getByText("Notes")).toBeInTheDocument();
     expect(within(issues).getByText("4")).toBeInTheDocument();
-
-    const newIssues = within(core).getByRole("group", {
-      name: "Nouvelles issues",
-    });
-    expect(within(newIssues).getByText("1")).toBeInTheDocument();
-    expect(within(newIssues).getByText("5")).toBeInTheDocument();
-    expect(within(newIssues).getByText("2")).toBeInTheDocument();
 
     expect(
       within(core).getByRole("link", { name: "Voir le projet" }),
@@ -159,11 +155,11 @@ describe("ProjectsPage", () => {
       within(billing).queryByText("Chemin SCM"),
     ).not.toBeInTheDocument();
     expect(
-      within(billing).getByRole("group", { name: "Nouveau code" }),
-    ).toHaveTextContent("Non applicable");
+      within(billing).queryByRole("group", { name: "Nouveau code" }),
+    ).not.toBeInTheDocument();
     expect(
-      within(billing).getByRole("group", { name: "Nouvelles issues" }),
-    ).toHaveTextContent("Non applicable");
+      within(billing).queryByRole("group", { name: "Nouvelles issues" }),
+    ).not.toBeInTheDocument();
     expect(
       within(billing).getByRole("link", { name: "Voir le dernier scan" }),
     ).toHaveAttribute("href", "/projects/billing/scans/scan-2");
@@ -183,6 +179,136 @@ describe("ProjectsPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("filters projects by name or slug and resets the filter", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        makeProject({
+          id: "project-1",
+          slug: "core-api",
+          name: "Core API",
+        }),
+        makeProject({
+          id: "project-2",
+          slug: "billing",
+          name: "Billing",
+        }),
+        makeProject({
+          id: "project-3",
+          slug: "legacy-core",
+          name: "Ancien service",
+        }),
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp({ initialPath: "/projects", authenticated: true });
+    await screen.findByRole("article", { name: "Core API" });
+
+    const input = screen.getByLabelText("Filtrer par nom ou slug");
+    expect(screen.getByText("3 projets suivis")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "BILLING" } });
+    expect(
+      screen.getByRole("article", { name: "Billing" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("article", { name: "Core API" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 projet affiché sur 3")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Effacer" }));
+    expect(input).toHaveValue("");
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+    expect(screen.getByText("3 projets suivis")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "LEGACY" } });
+    expect(
+      screen.getByRole("article", { name: "Ancien service" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("article", { name: "Core API" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 projet affiché sur 3")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "zzz" } });
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+    expect(screen.getByText("0 projets affichés sur 3")).toBeInTheDocument();
+    expect(
+      screen.getByText("Aucun projet ne correspond à « zzz »."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Effacer le filtre" }),
+    );
+    expect(input).toHaveValue("");
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
+  it("sorts projects by name, coverage and error count", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        makeProject({
+          id: "project-zeta",
+          slug: "zeta",
+          name: "Zeta",
+          lastScan: makeScan({
+            coveragePercent: 70,
+            issueCounts: { error: 1, warning: 0, note: 0 },
+          }),
+        }),
+        makeProject({
+          id: "project-alpha",
+          slug: "alpha",
+          name: "Alpha",
+          lastScan: makeScan({
+            coveragePercent: 90,
+            issueCounts: { error: 3, warning: 0, note: 0 },
+          }),
+        }),
+        makeProject({
+          id: "project-beta",
+          slug: "beta",
+          name: "Beta",
+          lastScan: null,
+        }),
+        makeProject({
+          id: "project-gamma",
+          slug: "gamma",
+          name: "Gamma",
+          lastScan: makeScan({
+            coveragePercent: 90,
+            issueCounts: { error: 0, warning: 0, note: 0 },
+          }),
+        }),
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp({ initialPath: "/projects", authenticated: true });
+    await screen.findByRole("article", { name: "Alpha" });
+
+    const names = () =>
+      screen
+        .getAllByRole("article")
+        .map(
+          (article) =>
+            within(article).getByRole("heading", { level: 2 }).textContent,
+        );
+
+    const sort = screen.getByLabelText("Trier les projets");
+    expect(sort).toHaveValue("name");
+    expect(names()).toEqual(["Alpha", "Beta", "Gamma", "Zeta"]);
+
+    fireEvent.change(sort, { target: { value: "coverage" } });
+    expect(names()).toEqual(["Alpha", "Gamma", "Zeta", "Beta"]);
+
+    fireEvent.change(sort, { target: { value: "errors" } });
+    expect(names()).toEqual(["Gamma", "Zeta", "Alpha", "Beta"]);
+
+    fireEvent.change(sort, { target: { value: "name" } });
+    expect(names()).toEqual(["Alpha", "Beta", "Gamma", "Zeta"]);
+  });
+
   it("renders an empty state with a refresh action", async () => {
     const fetchMock = vi.fn(async () => jsonResponse([]));
     vi.stubGlobal("fetch", fetchMock);
@@ -197,6 +323,12 @@ describe("ProjectsPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("list", { name: "Liste des projets" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Filtrer par nom ou slug"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Trier les projets"),
     ).not.toBeInTheDocument();
   });
 

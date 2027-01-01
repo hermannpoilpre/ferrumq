@@ -109,14 +109,18 @@ function IssueMetric({
 export function ScanMetrics({
   scan,
   className = "",
+  showNewCode = true,
 }: {
   scan: ScanSummary;
   className?: string;
+  showNewCode?: boolean;
 }) {
   return (
     <div
       className={
-        "grid grid-cols-2 gap-3 sm:grid-cols-4" +
+        (showNewCode
+          ? "grid grid-cols-2 gap-3 sm:grid-cols-4"
+          : "grid grid-cols-2 gap-3") +
         (className ? " " + className : "")
       }
     >
@@ -125,25 +129,29 @@ export function ScanMetrics({
         value={formatPercent(scan.coveragePercent)}
         detail={lineCoverageDetail(scan.coveredLines, scan.totalLines)}
       />
-      <Metric
-        label="Nouveau code"
-        value={
-          scan.hasDiff
-            ? formatPercent(scan.newCoveragePercent)
-            : "Non applicable"
-        }
-        detail={
-          scan.hasDiff
-            ? lineCoverageDetail(scan.newLinesCovered, scan.newLinesTotal)
-            : null
-        }
-      />
+      {showNewCode ? (
+        <Metric
+          label="Nouveau code"
+          value={
+            scan.hasDiff
+              ? formatPercent(scan.newCoveragePercent)
+              : "Non applicable"
+          }
+          detail={
+            scan.hasDiff
+              ? lineCoverageDetail(scan.newLinesCovered, scan.newLinesTotal)
+              : null
+          }
+        />
+      ) : null}
       <IssueMetric label="Issues" counts={scan.issueCounts} />
-      <IssueMetric
-        label="Nouvelles issues"
-        counts={scan.hasDiff ? scan.newIssueCounts : null}
-        emptyLabel={scan.hasDiff ? "Aucune donnée" : "Non applicable"}
-      />
+      {showNewCode ? (
+        <IssueMetric
+          label="Nouvelles issues"
+          counts={scan.hasDiff ? scan.newIssueCounts : null}
+          emptyLabel={scan.hasDiff ? "Aucune donnée" : "Non applicable"}
+        />
+      ) : null}
     </div>
   );
 }
