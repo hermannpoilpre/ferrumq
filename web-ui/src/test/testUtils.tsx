@@ -105,6 +105,7 @@ export function makeFileCoverage(
     linesFound: 100,
     linesHit: 85,
     uncoveredLines: [12, 18],
+    newUncoveredLines: [16, 18],
     newLinesFound: 20,
     newLinesHit: 18,
     ...overrides,
@@ -131,11 +132,16 @@ export function makeSourceResponse(
     commitSha: "a1b2c3d4e5f6",
     provider: "github",
     projectPath: "acme/core-api",
-    content: ["fn main() {", '    println!("hello");', "}"].join("\n"),
+    content: [
+      "fn main() {",
+      '    println!("hello");',
+      "}",
+      ...Array.from({ length: 17 }, (_, index) => "// ligne " + String(index + 4)),
+    ].join("\n"),
     blame: [
       {
         startingLine: 1,
-        endingLine: 3,
+        endingLine: 20,
         commitSha: "a1b2c3d4e5f6",
         authorName: "Ada Lovelace",
         committedAt: "2026-12-28T10:00:00Z",

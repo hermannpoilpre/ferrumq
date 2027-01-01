@@ -100,6 +100,7 @@ export interface FileCoverage {
   linesFound: number;
   linesHit: number;
   uncoveredLines: number[];
+  newUncoveredLines: number[];
   newLinesFound: number | null;
   newLinesHit: number | null;
 }

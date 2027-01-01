@@ -35,6 +35,7 @@ pub struct NewFileCoverage {
     pub lines_found: i32,
     pub lines_hit: i32,
     pub uncovered_lines: Vec<u32>,
+    pub new_uncovered_lines: Vec<u32>,
     pub new_lines_found: i32,
     pub new_lines_hit: i32,
 }
@@ -48,6 +49,7 @@ impl NewFileCoverage {
             lines_found: count_to_i32(coverage.lines_found),
             lines_hit: count_to_i32(coverage.lines_hit),
             uncovered_lines: coverage.uncovered_lines.clone(),
+            new_uncovered_lines: coverage.new_uncovered_lines.clone(),
             new_lines_found: count_to_i32(coverage.new_lines_found),
             new_lines_hit: count_to_i32(coverage.new_lines_hit),
         }
@@ -66,6 +68,7 @@ pub struct FileCoverageRecord {
     pub lines_found: i32,
     pub lines_hit: i32,
     pub uncovered_lines: Option<Json<Vec<u32>>>,
+    pub new_uncovered_lines: Option<Json<Vec<u32>>>,
     pub new_lines_found: Option<i32>,
     pub new_lines_hit: Option<i32>,
 }

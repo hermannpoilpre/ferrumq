@@ -53,6 +53,7 @@ pub struct FileCoverageResponse {
     pub lines_found: i32,
     pub lines_hit: i32,
     pub uncovered_lines: Vec<u32>,
+    pub new_uncovered_lines: Vec<u32>,
     pub new_lines_found: Option<i32>,
     pub new_lines_hit: Option<i32>,
 }
@@ -66,6 +67,10 @@ impl FileCoverageResponse {
             lines_hit: record.lines_hit,
             uncovered_lines: record
                 .uncovered_lines
+                .map(|lines| lines.0)
+                .unwrap_or_default(),
+            new_uncovered_lines: record
+                .new_uncovered_lines
                 .map(|lines| lines.0)
                 .unwrap_or_default(),
             new_lines_found: record.new_lines_found,
@@ -116,4 +121,27 @@ pub async fn get_scan(
             .map(FileCoverageResponse::from_record)
             .collect(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::types::Json;
+
+    use super::*;
+
+    #[test]
+    fn serializes_new_uncovered_lines_in_camel_case() {
+        let response = FileCoverageResponse::from_record(FileCoverageRecord {
+            id: "coverage-1".to_string(),
+            file_path: "src/lib.rs".to_string(),
+            lines_found: 4,
+            lines_hit: 2,
+            uncovered_lines: Some(Json(vec![4, 10])),
+            new_uncovered_lines: Some(Json(vec![4])),
+            new_lines_found: Some(2),
+            new_lines_hit: Some(1),
+        });
+        let payload = serde_json::to_value(response).expect("response should serialize");
+        assert_eq!(payload["newUncoveredLines"], serde_json::json!([4]));
+    }
 }

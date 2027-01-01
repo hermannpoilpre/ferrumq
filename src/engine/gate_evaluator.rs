@@ -307,6 +307,7 @@ pub struct AnalyzedFileCoverage {
     pub lines_found: u32,
     pub lines_hit: u32,
     pub uncovered_lines: Vec<u32>,
+    pub new_uncovered_lines: Vec<u32>,
     pub new_lines_found: u32,
     pub new_lines_hit: u32,
 }
@@ -416,6 +417,7 @@ pub fn analyze_scan(
         let lines_hit = entry.covered.len() as u32;
         let mut new_lines_found = 0u32;
         let mut new_lines_hit = 0u32;
+        let mut new_uncovered_lines = BTreeSet::new();
 
         if let Some(diff_lines) = diff.get(&path) {
             for line in diff_lines {
@@ -424,6 +426,7 @@ pub fn analyze_scan(
                     new_lines_hit += 1;
                 } else if entry.uncovered.contains(line) {
                     new_lines_found += 1;
+                    new_uncovered_lines.insert(*line);
                 }
             }
         }
@@ -438,6 +441,7 @@ pub fn analyze_scan(
             lines_found,
             lines_hit,
             uncovered_lines: entry.uncovered.into_iter().collect(),
+            new_uncovered_lines: new_uncovered_lines.into_iter().collect(),
             new_lines_found,
             new_lines_hit,
         });
@@ -874,12 +878,14 @@ mod tests {
         assert_eq!(lib.lines_found, 4);
         assert_eq!(lib.lines_hit, 2);
         assert_eq!(lib.uncovered_lines, vec![4, 10]);
+        assert_eq!(lib.new_uncovered_lines, vec![4]);
         assert_eq!(lib.new_lines_found, 2);
         assert_eq!(lib.new_lines_hit, 1);
         let other = &report.file_coverages[1];
         assert_eq!(other.file_path, "src/other.rs");
         assert_eq!(other.lines_found, 1);
         assert_eq!(other.lines_hit, 1);
+        assert!(other.new_uncovered_lines.is_empty());
         assert_eq!(other.new_lines_found, 1);
         assert_eq!(other.new_lines_hit, 1);
 
@@ -1107,6 +1113,7 @@ mod tests {
         assert_eq!(file.lines_found, 3);
         assert_eq!(file.lines_hit, 2);
         assert_eq!(file.uncovered_lines, vec![3]);
+        assert_eq!(file.new_uncovered_lines, vec![3]);
         assert_eq!(file.new_lines_found, 3);
         assert_eq!(file.new_lines_hit, 2);
         assert_eq!(report.status, GateStatus::Pass);

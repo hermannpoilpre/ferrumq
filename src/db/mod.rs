@@ -592,8 +592,9 @@ impl DbTransaction {
                 for row in &rows {
                     sqlx::query(
                         "INSERT INTO file_coverages (id, scan_id, file_path, lines_found, \
-                         lines_hit, uncovered_lines, new_lines_found, new_lines_hit) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         lines_hit, uncovered_lines, new_uncovered_lines, new_lines_found, \
+                         new_lines_hit) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(&row.id)
                     .bind(&row.scan_id)
@@ -601,6 +602,7 @@ impl DbTransaction {
                     .bind(row.lines_found)
                     .bind(row.lines_hit)
                     .bind(Json(&row.uncovered_lines))
+                    .bind(Json(&row.new_uncovered_lines))
                     .bind(row.new_lines_found)
                     .bind(row.new_lines_hit)
                     .execute(&mut **tx)
@@ -612,8 +614,9 @@ impl DbTransaction {
                 for row in &rows {
                     sqlx::query(
                         "INSERT INTO file_coverages (id, scan_id, file_path, lines_found, \
-                         lines_hit, uncovered_lines, new_lines_found, new_lines_hit) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                         lines_hit, uncovered_lines, new_uncovered_lines, new_lines_found, \
+                         new_lines_hit) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
                     )
                     .bind(&row.id)
                     .bind(&row.scan_id)
@@ -621,6 +624,7 @@ impl DbTransaction {
                     .bind(row.lines_found)
                     .bind(row.lines_hit)
                     .bind(Json(&row.uncovered_lines))
+                    .bind(Json(&row.new_uncovered_lines))
                     .bind(row.new_lines_found)
                     .bind(row.new_lines_hit)
                     .execute(&mut **tx)
@@ -635,6 +639,8 @@ impl DbTransaction {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     #[tokio::test]
@@ -716,5 +722,60 @@ mod tests {
             .await
             .expect("foreign_keys pragma should be readable");
         assert_eq!(foreign_keys, 1);
+
+        let coverage_columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('file_coverages')")
+                .fetch_all(pool)
+                .await
+                .expect("file_coverages columns should be readable");
+        assert!(coverage_columns
+            .iter()
+            .any(|column| column == "new_uncovered_lines"));
+    }
+
+    #[tokio::test]
+    async fn persists_new_uncovered_lines_with_scan_coverage() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite should connect");
+        db.migrate().await.expect("migrations should run");
+
+        let mut diff = HashMap::new();
+        diff.insert(
+            "src/lib.rs".to_string(),
+            HashSet::from([1_u32, 2_u32, 3_u32]),
+        );
+        let outcome = db
+            .ingest_scan(IngestInput {
+                project_slug: "demo".to_string(),
+                project_name: "Demo".to_string(),
+                default_branch: "main".to_string(),
+                branch: "feature".to_string(),
+                commit_sha: "a".repeat(40),
+                pull_request_id: None,
+                scm_project_path: None,
+                diff,
+                issues: Vec::new(),
+                coverages: vec![FileCoverage {
+                    file_path: "src/lib.rs".to_string(),
+                    covered_lines: BTreeSet::from([1]),
+                    uncovered_lines: BTreeSet::from([2, 3]),
+                }],
+                analysis_exclusions_override: None,
+                coverage_exclusions_override: None,
+            })
+            .await
+            .expect("scan should ingest");
+
+        let rows = db
+            .list_scan_file_coverages(&outcome.scan_id)
+            .await
+            .expect("file coverages should be readable");
+        assert_eq!(rows.len(), 1);
+        let new_uncovered = rows[0]
+            .new_uncovered_lines
+            .as_ref()
+            .expect("new_uncovered_lines should be persisted");
+        assert_eq!(new_uncovered.0.as_slice(), &[2, 3]);
     }
 }

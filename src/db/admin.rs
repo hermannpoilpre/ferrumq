@@ -107,11 +107,11 @@ const POSTGRES_SCAN_ISSUES: &str = "SELECT id, fingerprint, tool, rule_id, sever
     ORDER BY file_path ASC, start_line ASC, id ASC";
 
 const SQLITE_SCAN_FILE_COVERAGES: &str = "SELECT id, file_path, lines_found, lines_hit, \
-    uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = ? \
+    uncovered_lines, new_uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = ? \
     ORDER BY file_path ASC, id ASC";
 
 const POSTGRES_SCAN_FILE_COVERAGES: &str = "SELECT id, file_path, lines_found, lines_hit, \
-    uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = $1 \
+    uncovered_lines, new_uncovered_lines, new_lines_found, new_lines_hit FROM file_coverages WHERE scan_id = $1 \
     ORDER BY file_path ASC, id ASC";
 
 /// Validated values used to create or replace a quality gate.
