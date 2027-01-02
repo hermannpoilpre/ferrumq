@@ -28,6 +28,7 @@ pub struct AppState {
     pub ingest_token: Option<String>,
     pub admin_auth: Option<AdminAuth>,
     pub scm: Option<ScmClient>,
+    pub public_url: Option<String>,
 }
 
 /// Builds the `/api/v1` router.

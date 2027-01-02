@@ -18,6 +18,7 @@ async fn test_app() -> axum::Router {
         ingest_token: None,
         admin_auth: None,
         scm: None,
+        public_url: None,
     })
 }
 

@@ -19,6 +19,7 @@ use crate::engine::normalize_path;
 
 pub const MAX_PROJECT_PATH_CHARS: usize = 255;
 pub const MAX_SOURCE_PATH_CHARS: usize = 1024;
+pub const FERRUMQ_COMMIT_STATUS_NAME: &str = "ferrumq/quality-gate";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScmProvider {
@@ -85,6 +86,43 @@ pub struct SourceFile {
     pub content: String,
     pub blame: Vec<BlameRange>,
     pub blame_available: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitStatusState {
+    Pending,
+    Success,
+    Failed,
+}
+
+impl CommitStatusState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Success => "success",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One commit status publication request.
+#[derive(Debug, Clone)]
+pub struct CommitStatusUpdate<'a> {
+    pub state: CommitStatusState,
+    pub project_path: &'a str,
+    pub commit_sha: &'a str,
+    pub ref_name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub target_url: Option<&'a str>,
+    pub coverage: Option<f64>,
+    pub pipeline_id: Option<i64>,
+}
+
+/// Merge request metadata needed before decorating its commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeRequestInfo {
+    pub state: String,
+    pub sha: String,
 }
 
 /// Validates and normalizes a forge project path (`owner/repo`,

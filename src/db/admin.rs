@@ -36,14 +36,16 @@ const POSTGRES_GATE_BY_ID: &str = "SELECT id, name, is_default, \
     FROM quality_gates WHERE id = $1";
 
 const PROJECT_LIST_SQL: &str = "SELECT id, slug, name, default_branch, scm_project_path, \
-    quality_gate_id, analysis_exclusions, coverage_exclusions FROM projects \
-    ORDER BY name ASC, slug ASC";
+    quality_gate_id, analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled \
+    FROM projects ORDER BY name ASC, slug ASC";
 
 const SQLITE_PROJECT_BY_SLUG: &str = "SELECT id, slug, name, default_branch, scm_project_path, \
-    quality_gate_id, analysis_exclusions, coverage_exclusions FROM projects WHERE slug = ?";
+    quality_gate_id, analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled \
+    FROM projects WHERE slug = ?";
 
 const POSTGRES_PROJECT_BY_SLUG: &str = "SELECT id, slug, name, default_branch, scm_project_path, \
-    quality_gate_id, analysis_exclusions, coverage_exclusions FROM projects WHERE slug = $1";
+    quality_gate_id, analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled \
+    FROM projects WHERE slug = $1";
 
 const SQLITE_LATEST_SCAN: &str = "SELECT id, branch, commit_sha, pull_request_id, status, \
     CAST(coverage_percent AS REAL) AS coverage_percent, total_lines, covered_lines, \
@@ -155,6 +157,7 @@ pub struct ProjectSettingsValues {
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Option<Json<Vec<String>>>,
     pub coverage_exclusions: Option<Json<Vec<String>>>,
+    pub scm_mr_decoration_enabled: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -645,12 +648,14 @@ impl Database {
             DbPool::Sqlite(pool) => {
                 sqlx::query(
                     "UPDATE projects SET scm_project_path = ?, quality_gate_id = ?, \
-                 analysis_exclusions = ?, coverage_exclusions = ? WHERE slug = ?",
+                 analysis_exclusions = ?, coverage_exclusions = ?, scm_mr_decoration_enabled = ? \
+                 WHERE slug = ?",
                 )
                 .bind(values.scm_project_path.as_deref())
                 .bind(values.quality_gate_id.as_deref())
                 .bind(values.analysis_exclusions.as_ref())
                 .bind(values.coverage_exclusions.as_ref())
+                .bind(values.scm_mr_decoration_enabled)
                 .bind(slug)
                 .execute(pool)
                 .await
@@ -661,12 +666,14 @@ impl Database {
             DbPool::Postgres(pool) => {
                 sqlx::query(
                     "UPDATE projects SET scm_project_path = $1, quality_gate_id = $2, \
-                 analysis_exclusions = $3, coverage_exclusions = $4 WHERE slug = $5",
+                 analysis_exclusions = $3, coverage_exclusions = $4, \
+                 scm_mr_decoration_enabled = $5 WHERE slug = $6",
                 )
                 .bind(values.scm_project_path.as_deref())
                 .bind(values.quality_gate_id.as_deref())
                 .bind(values.analysis_exclusions.as_ref())
                 .bind(values.coverage_exclusions.as_ref())
+                .bind(values.scm_mr_decoration_enabled)
                 .bind(slug)
                 .execute(pool)
                 .await

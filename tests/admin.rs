@@ -55,6 +55,7 @@ impl TestApp {
             ingest_token: Some(INGEST_TOKEN.to_string()),
             admin_auth,
             scm: None,
+            public_url: None,
         });
         Self {
             router,
@@ -512,6 +513,7 @@ async fn projects_expose_latest_scan_history_and_settings_lifecycle() {
     assert_eq!(project["qualityGateId"], DEFAULT_GATE_ID);
     assert_eq!(project["analysisExclusions"], json!([]));
     assert_eq!(project["coverageExclusions"], json!([]));
+    assert_eq!(project["scmMrDecorationEnabled"], false);
     assert_eq!(project["lastScan"]["branch"], "main");
     assert_eq!(project["lastScan"]["commitSha"], SHA_THREE);
     // No coverage report was supplied, so the default gate fails on minCoverage.

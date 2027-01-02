@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
@@ -55,17 +56,23 @@ struct CapturedRequest {
     authorization: Option<String>,
     private_token: Option<String>,
     accept: Option<String>,
+    content_type: Option<String>,
     api_version: Option<String>,
+    body: String,
 }
 
 #[derive(Clone)]
 struct MockState {
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
+    merge_request_sha: Arc<Mutex<String>>,
+    fail_statuses: Arc<AtomicBool>,
 }
 
 struct MockForge {
     base_url: String,
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
+    merge_request_sha: Arc<Mutex<String>>,
+    fail_statuses: Arc<AtomicBool>,
     handle: JoinHandle<()>,
 }
 
@@ -76,8 +83,12 @@ impl MockForge {
             .expect("mock listener should bind");
         let addr = listener.local_addr().expect("mock address should resolve");
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let merge_request_sha = Arc::new(Mutex::new(SHA_TWO.to_string()));
+        let fail_statuses = Arc::new(AtomicBool::new(false));
         let state = MockState {
             requests: Arc::clone(&requests),
+            merge_request_sha: Arc::clone(&merge_request_sha),
+            fail_statuses: Arc::clone(&fail_statuses),
         };
         let router = Router::new().fallback(mock_handler).with_state(state);
         let handle = tokio::spawn(async move {
@@ -88,8 +99,21 @@ impl MockForge {
         Self {
             base_url: format!("http://{addr}"),
             requests,
+            merge_request_sha,
+            fail_statuses,
             handle,
         }
+    }
+
+    fn set_merge_request_sha(&self, sha: &str) {
+        *self
+            .merge_request_sha
+            .lock()
+            .expect("mock MR SHA lock should not be poisoned") = sha.to_string();
+    }
+
+    fn fail_statuses(&self, fail: bool) {
+        self.fail_statuses.store(fail, Ordering::SeqCst);
     }
 
     fn captured(&self) -> Vec<CapturedRequest> {
@@ -135,7 +159,10 @@ async fn mock_handler(State(state): State<MockState>, request: Request<Body>) ->
     let path = request.uri().path().to_string();
     let query = request.uri().query().map(str::to_string);
     let headers = request.headers().clone();
-    let _ = to_bytes(request.into_body(), 2 * 1024 * 1024).await;
+    let body_bytes = to_bytes(request.into_body(), 2 * 1024 * 1024)
+        .await
+        .expect("mock request body should be readable");
+    let body = String::from_utf8_lossy(&body_bytes).into_owned();
 
     state
         .requests
@@ -148,7 +175,9 @@ async fn mock_handler(State(state): State<MockState>, request: Request<Body>) ->
             authorization: header_value(&headers, "authorization"),
             private_token: header_value(&headers, "private-token"),
             accept: header_value(&headers, "accept"),
+            content_type: header_value(&headers, "content-type"),
             api_version: header_value(&headers, "x-github-api-version"),
+            body,
         });
 
     if path.contains("broken") {
@@ -160,6 +189,41 @@ async fn mock_handler(State(state): State<MockState>, request: Request<Body>) ->
     }
     if path.contains("missing") {
         return text_response(StatusCode::NOT_FOUND, "text/plain", "not found");
+    }
+
+    if method == "GET" && path.contains("/merge_requests/") {
+        let sha = state
+            .merge_request_sha
+            .lock()
+            .expect("mock MR SHA lock should not be poisoned")
+            .clone();
+        return json_response(
+            StatusCode::OK,
+            json!({
+                "state": "opened",
+                "sha": sha,
+                "iid": 42
+            })
+            .to_string(),
+        );
+    }
+    if method == "POST" && path.contains("/statuses/") {
+        if state.fail_statuses.load(Ordering::SeqCst) {
+            return text_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "text/plain",
+                "status upstream exploded: secret details",
+            );
+        }
+        return json_response(
+            StatusCode::CREATED,
+            json!({
+                "id": 1,
+                "name": "ferrumq/quality-gate",
+                "state": "pending"
+            })
+            .to_string(),
+        );
     }
 
     if method == "POST" && path.ends_with("/api/graphql") {
@@ -291,6 +355,7 @@ impl ScmTestApp {
             ingest_token: Some(INGEST_TOKEN.to_string()),
             admin_auth,
             scm,
+            public_url: Some("https://ferrumq.example.com".to_string()),
         });
         Self {
             router,
@@ -976,4 +1041,222 @@ async fn automatic_diff_upstream_failure_returns_generic_bad_gateway() {
     let serialized = second_body.to_string();
     assert!(!serialized.contains("secret details"));
     assert_eq!(mock.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn gitlab_merge_request_decoration_publishes_pending_before_ingest() {
+    let mock = MockForge::start().await;
+    let client = ScmClient::new(
+        ScmProvider::GitLab,
+        &mock.base_url,
+        Some("gl-secret".to_string()),
+    )
+    .expect("GitLab client should build");
+    let app = ScmTestApp::setup(Some(client)).await;
+    let sarif = sarif_issue(2);
+
+    let mut initial_parts = scan_parts("core-api", "main", SHA_ONE, &sarif);
+    initial_parts.push(Part::text("scmProjectPath", "group/repo"));
+    let (status, body) = send(&app, ingest_request(&initial_parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    assert!(mock.captured().is_empty());
+
+    let (status, body) = send(
+        &app,
+        patch_project_request("core-api", json!({ "scmMrDecorationEnabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unexpected body: {body}");
+    assert_eq!(body["scmMrDecorationEnabled"], json!(true));
+
+    let mut mr_parts = scan_parts("core-api", "feature/pending", SHA_TWO, &sarif);
+    mr_parts.push(Part::text("pullRequestId", "42"));
+    mr_parts.push(Part::text("pipelineId", "9001"));
+    mr_parts.push(Part::text("diff", SCM_DIFF));
+    let (status, body) = send(&app, ingest_request(&mr_parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    assert_eq!(body["hasDiff"], json!(true));
+
+    let requests = mock.captured();
+    assert_eq!(requests.len(), 2);
+
+    let merge_request = &requests[0];
+    assert_eq!(merge_request.method, "GET");
+    assert_eq!(
+        merge_request.path,
+        "/api/v4/projects/group%2Frepo/merge_requests/42"
+    );
+    assert_eq!(merge_request.private_token.as_deref(), Some("gl-secret"));
+    assert_eq!(merge_request.body, "");
+
+    let commit_status = &requests[1];
+    assert_eq!(commit_status.method, "POST");
+    assert_eq!(
+        commit_status.path,
+        format!("/api/v4/projects/group%2Frepo/statuses/{SHA_TWO}")
+    );
+    assert_eq!(commit_status.private_token.as_deref(), Some("gl-secret"));
+    assert!(commit_status
+        .content_type
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("application/json"));
+    let payload: Value = serde_json::from_str(&commit_status.body).expect("valid JSON body");
+    assert_eq!(
+        payload,
+        json!({
+            "state": "pending",
+            "name": "ferrumq/quality-gate",
+            "description": "FerrumQ analysis is running",
+            "target_url": "https://ferrumq.example.com/projects/core-api",
+            "ref": "feature/pending",
+            "pipeline_id": 9001
+        })
+    );
+
+    let pool = app.inspect().await;
+    let scans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scans")
+        .fetch_one(&pool)
+        .await
+        .expect("scan count");
+    assert_eq!(scans, 2);
+}
+
+#[tokio::test]
+async fn gitlab_pending_status_failure_prevents_scan_persistence() {
+    let mock = MockForge::start().await;
+    mock.fail_statuses(true);
+    let client = ScmClient::new(
+        ScmProvider::GitLab,
+        &mock.base_url,
+        Some("gl-secret".to_string()),
+    )
+    .expect("GitLab client should build");
+    let app = ScmTestApp::setup(Some(client)).await;
+    let sarif = sarif_issue(2);
+
+    let mut initial_parts = scan_parts("core-api", "main", SHA_ONE, &sarif);
+    initial_parts.push(Part::text("scmProjectPath", "group/repo"));
+    let (status, body) = send(&app, ingest_request(&initial_parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    let (status, body) = send(
+        &app,
+        patch_project_request("core-api", json!({ "scmMrDecorationEnabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unexpected body: {body}");
+
+    let mut mr_parts = scan_parts("core-api", "feature/pending", SHA_TWO, &sarif);
+    mr_parts.push(Part::text("pullRequestId", "42"));
+    mr_parts.push(Part::text("diff", SCM_DIFF));
+    let (status, body) = send(&app, ingest_request(&mr_parts)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["error"]["code"], "bad_gateway");
+    assert_eq!(body["error"]["message"], "bad gateway");
+    assert!(!body.to_string().contains("secret details"));
+
+    let requests = mock.captured();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[1].method, "POST");
+
+    let pool = app.inspect().await;
+    let scans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scans")
+        .fetch_one(&pool)
+        .await
+        .expect("scan count");
+    assert_eq!(scans, 1, "the scan must not be stored when pending fails");
+}
+
+#[tokio::test]
+async fn gitlab_pending_status_rejects_stale_merge_request_head() {
+    let mock = MockForge::start().await;
+    mock.set_merge_request_sha(SHA_ONE);
+    let client = ScmClient::new(
+        ScmProvider::GitLab,
+        &mock.base_url,
+        Some("gl-secret".to_string()),
+    )
+    .expect("GitLab client should build");
+    let app = ScmTestApp::setup(Some(client)).await;
+    let sarif = sarif_issue(2);
+
+    let mut initial_parts = scan_parts("core-api", "main", SHA_ONE, &sarif);
+    initial_parts.push(Part::text("scmProjectPath", "group/repo"));
+    let (status, body) = send(&app, ingest_request(&initial_parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    let (status, body) = send(
+        &app,
+        patch_project_request("core-api", json!({ "scmMrDecorationEnabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unexpected body: {body}");
+
+    let mut mr_parts = scan_parts("core-api", "feature/stale", SHA_TWO, &sarif);
+    mr_parts.push(Part::text("pullRequestId", "42"));
+    mr_parts.push(Part::text("diff", SCM_DIFF));
+    let (status, body) = send(&app, ingest_request(&mr_parts)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "unexpected body: {body}");
+    assert_eq!(body["error"]["code"], "conflict");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("head does not match the scanned commit"));
+
+    let requests = mock.captured();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(
+        requests[0].path,
+        "/api/v4/projects/group%2Frepo/merge_requests/42"
+    );
+
+    let pool = app.inspect().await;
+    let scans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scans")
+        .fetch_one(&pool)
+        .await
+        .expect("scan count");
+    assert_eq!(scans, 1, "the scan must not be stored for a stale MR head");
+}
+
+#[tokio::test]
+async fn admin_requires_gitlab_and_project_path_to_enable_decoration() {
+    let sarif = sarif_issue(2);
+
+    let app_without_scm = ScmTestApp::setup(None).await;
+    let parts = scan_parts("core-api", "main", SHA_ONE, &sarif);
+    let (status, body) = send(&app_without_scm, ingest_request(&parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    let (status, body) = send(
+        &app_without_scm,
+        patch_project_request("core-api", json!({ "scmMrDecorationEnabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("GitLab"));
+
+    let mock = MockForge::start().await;
+    let client = ScmClient::new(
+        ScmProvider::GitLab,
+        &mock.base_url,
+        Some("gl-secret".to_string()),
+    )
+    .expect("GitLab client should build");
+    let app_with_gitlab = ScmTestApp::setup(Some(client)).await;
+    let (status, body) = send(&app_with_gitlab, ingest_request(&parts)).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected body: {body}");
+    let (status, body) = send(
+        &app_with_gitlab,
+        patch_project_request("core-api", json!({ "scmMrDecorationEnabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("scmProjectPath"));
+    assert!(mock.captured().is_empty());
 }

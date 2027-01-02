@@ -266,7 +266,8 @@ impl DbTransaction {
             DbTransaction::Sqlite(tx) => {
                 if let Some(mut project) = sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
-                     analysis_exclusions, coverage_exclusions FROM projects WHERE slug = ?",
+                     analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled
+                     FROM projects WHERE slug = ?",
                 )
                 .bind(slug)
                 .fetch_optional(&mut **tx)
@@ -313,7 +314,8 @@ impl DbTransaction {
 
                 sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
-                     analysis_exclusions, coverage_exclusions FROM projects WHERE slug = ?",
+                     analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled
+                     FROM projects WHERE slug = ?",
                 )
                 .bind(slug)
                 .fetch_one(&mut **tx)
@@ -323,7 +325,8 @@ impl DbTransaction {
             DbTransaction::Postgres(tx) => {
                 if let Some(mut project) = sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
-                     analysis_exclusions, coverage_exclusions FROM projects WHERE slug = $1",
+                     analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled
+                     FROM projects WHERE slug = $1",
                 )
                 .bind(slug)
                 .fetch_optional(&mut **tx)
@@ -370,7 +373,8 @@ impl DbTransaction {
 
                 sqlx::query_as::<_, ProjectRecord>(
                     "SELECT id, slug, name, default_branch, scm_project_path, quality_gate_id, \
-                     analysis_exclusions, coverage_exclusions FROM projects WHERE slug = $1",
+                     analysis_exclusions, coverage_exclusions, scm_mr_decoration_enabled
+                     FROM projects WHERE slug = $1",
                 )
                 .bind(slug)
                 .fetch_one(&mut **tx)
@@ -676,6 +680,7 @@ mod tests {
             "issues",
             "file_coverages",
             "system_settings",
+            "scm_merge_request_decorations",
             "_sqlx_migrations",
         ] {
             assert!(
@@ -697,6 +702,8 @@ mod tests {
                 "idx_issues_scan_new_code",
                 "idx_issues_scan_severity",
                 "idx_scans_project_branch",
+                "idx_scm_mr_decorations_latest_scan",
+                "idx_scm_mr_decorations_next_attempt",
             ]
         );
 
@@ -731,6 +738,15 @@ mod tests {
         assert!(coverage_columns
             .iter()
             .any(|column| column == "new_uncovered_lines"));
+
+        let project_columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('projects')")
+                .fetch_all(pool)
+                .await
+                .expect("projects columns should be readable");
+        assert!(project_columns
+            .iter()
+            .any(|column| column == "scm_mr_decoration_enabled"));
     }
 
     #[tokio::test]

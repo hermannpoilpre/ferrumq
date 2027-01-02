@@ -63,6 +63,7 @@ impl TestApp {
             ingest_token: token.map(str::to_owned),
             admin_auth: None,
             scm: None,
+            public_url: None,
         });
         Self {
             router,

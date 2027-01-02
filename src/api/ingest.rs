@@ -15,7 +15,7 @@ use crate::engine::gate_evaluator::{GateStatus, IssueCounts};
 use crate::engine::glob_matcher::GlobMatcher;
 use crate::engine::sarif_parser::parse_sarif;
 use crate::error::AppError;
-use crate::scm::{normalize_project_path, ScmProvider};
+use crate::scm::{normalize_project_path, CommitStatusState, CommitStatusUpdate, ScmProvider};
 
 #[derive(Default)]
 struct RawFields {
@@ -23,6 +23,7 @@ struct RawFields {
     project_name: Option<String>,
     branch: Option<String>,
     commit_sha: Option<String>,
+    pipeline_id: Option<String>,
     default_branch: Option<String>,
     pull_request_id: Option<String>,
     scm_project_path: Option<String>,
@@ -42,6 +43,7 @@ struct PreparedIngest {
     default_branch: String,
     default_branch_explicit: bool,
     pull_request_id: Option<String>,
+    pipeline_id: Option<i64>,
     scm_project_path: Option<String>,
     diff_patch: Option<String>,
     issues: Vec<crate::engine::sarif_parser::SarifIssue>,
@@ -138,6 +140,7 @@ pub async fn ingest_scan(
         Some(patch) => Some(patch),
         None => resolve_automatic_diff(&state, &prepared).await?,
     };
+    publish_pending_merge_request_status(&state, &prepared).await?;
     let input = prepared.into_input(diff_patch.as_deref());
     let outcome = state.db.ingest_scan(input).await?;
 
@@ -162,6 +165,7 @@ async fn read_fields(multipart: &mut Multipart) -> Result<RawFields, AppError> {
                 | "projectName"
                 | "branch"
                 | "commitSha"
+                | "pipelineId"
                 | "defaultBranch"
                 | "pullRequestId"
                 | "scmProjectPath"
@@ -175,6 +179,7 @@ async fn read_fields(multipart: &mut Multipart) -> Result<RawFields, AppError> {
                 "projectName" => set_once(&mut fields.project_name, &name, value)?,
                 "branch" => set_once(&mut fields.branch, &name, value)?,
                 "commitSha" => set_once(&mut fields.commit_sha, &name, value)?,
+                "pipelineId" => set_once(&mut fields.pipeline_id, &name, value)?,
                 "defaultBranch" => set_once(&mut fields.default_branch, &name, value)?,
                 "pullRequestId" => set_once(&mut fields.pull_request_id, &name, value)?,
                 "scmProjectPath" => set_once(&mut fields.scm_project_path, &name, value)?,
@@ -235,6 +240,7 @@ fn validate_ingest_fields(
         .unwrap_or_else(|| project_slug.clone());
     let branch = required_text(fields.branch, "branch", 255)?;
     let commit_sha = parse_commit_sha(fields.commit_sha)?;
+    let pipeline_id = parse_pipeline_id(fields.pipeline_id)?;
     let explicit_default_branch = optional_text(fields.default_branch, "defaultBranch", 255)?;
     let default_branch_explicit = explicit_default_branch.is_some();
     let default_branch = explicit_default_branch.unwrap_or_else(|| "main".to_string());
@@ -287,6 +293,7 @@ fn validate_ingest_fields(
         default_branch,
         default_branch_explicit,
         pull_request_id,
+        pipeline_id,
         scm_project_path,
         diff_patch: fields.diff,
         issues,
@@ -381,6 +388,169 @@ async fn resolve_automatic_diff(
         "resolved unified diff from SCM"
     );
     Ok(Some(diff))
+}
+
+async fn publish_pending_merge_request_status(
+    state: &AppState,
+    prepared: &PreparedIngest,
+) -> Result<(), AppError> {
+    let Some(project) = state
+        .db
+        .get_project_by_slug(&prepared.project_slug)
+        .await
+        .map_err(AppError::Internal)?
+    else {
+        return Ok(());
+    };
+    if !project.scm_mr_decoration_enabled {
+        return Ok(());
+    }
+    let Some(pull_request_id) = prepared.pull_request_id.as_deref() else {
+        return Ok(());
+    };
+    let Some(scm) = state.scm.as_ref() else {
+        return Err(AppError::Conflict(
+            "project merge request decoration is enabled but no SCM is configured".to_string(),
+        ));
+    };
+    if scm.provider() != ScmProvider::GitLab {
+        return Err(AppError::Conflict(
+            "project merge request decoration requires a configured GitLab SCM".to_string(),
+        ));
+    }
+    let Some(project_path) = project
+        .scm_project_path
+        .as_deref()
+        .or(prepared.scm_project_path.as_deref())
+    else {
+        return Err(AppError::Conflict(
+            "project merge request decoration is enabled but no SCM project path is configured"
+                .to_string(),
+        ));
+    };
+    let iid = parse_merge_request_iid(pull_request_id)?;
+
+    let merge_request = scm
+        .fetch_merge_request(project_path, iid)
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                project = %prepared.project_slug,
+                %project_path,
+                iid,
+                %error,
+                "failed to verify GitLab merge request before publishing pending status"
+            );
+            AppError::BadGateway(error.to_string())
+        })?;
+    if !merge_request.state.eq_ignore_ascii_case("opened") {
+        tracing::info!(
+            project = %prepared.project_slug,
+            %project_path,
+            iid,
+            merge_request_state = %merge_request.state,
+            "skipping GitLab pending status for a closed merge request"
+        );
+        return Ok(());
+    }
+    if !merge_request.sha.eq_ignore_ascii_case(&prepared.commit_sha) {
+        tracing::warn!(
+            project = %prepared.project_slug,
+            %project_path,
+            iid,
+            expected_sha = %prepared.commit_sha,
+            actual_sha = %merge_request.sha,
+            "GitLab merge request head is stale"
+        );
+        return Err(AppError::Conflict(format!(
+            "GitLab merge request !{iid} head does not match the scanned commit"
+        )));
+    }
+
+    let target_url = project_page_url(state.public_url.as_deref(), &prepared.project_slug);
+    scm.publish_commit_status(CommitStatusUpdate {
+        state: CommitStatusState::Pending,
+        project_path,
+        commit_sha: &prepared.commit_sha,
+        ref_name: Some(&prepared.branch),
+        description: Some("FerrumQ analysis is running"),
+        target_url: target_url.as_deref(),
+        coverage: None,
+        pipeline_id: prepared.pipeline_id,
+    })
+    .await
+    .map_err(|error| {
+        tracing::warn!(
+            project = %prepared.project_slug,
+            %project_path,
+            iid,
+            commit_sha = %prepared.commit_sha,
+            %error,
+            "failed to publish GitLab pending status"
+        );
+        AppError::BadGateway(error.to_string())
+    })?;
+
+    tracing::info!(
+        project = %prepared.project_slug,
+        %project_path,
+        iid,
+        commit_sha = %prepared.commit_sha,
+        "published GitLab pending status"
+    );
+    Ok(())
+}
+
+fn project_page_url(public_url: Option<&str>, project_slug: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(public_url?).ok()?;
+    {
+        let mut segments = url.path_segments_mut().ok()?;
+        segments.pop_if_empty();
+        segments.push("projects");
+        segments.push(project_slug);
+    }
+    Some(url.to_string())
+}
+
+fn parse_merge_request_iid(raw: &str) -> Result<i64, AppError> {
+    let trimmed = raw.trim();
+    let digits = trimmed.strip_prefix('!').unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(AppError::BadRequest(
+            "field `pullRequestId` must be a positive integer GitLab merge request IID".to_string(),
+        ));
+    }
+    let iid = digits.parse::<i64>().map_err(|_| {
+        AppError::BadRequest(
+            "field `pullRequestId` must be a positive integer GitLab merge request IID".to_string(),
+        )
+    })?;
+    if iid <= 0 {
+        return Err(AppError::BadRequest(
+            "field `pullRequestId` must be a positive integer GitLab merge request IID".to_string(),
+        ));
+    }
+    Ok(iid)
+}
+
+fn parse_pipeline_id(value: Option<String>) -> Result<Option<i64>, AppError> {
+    let Some(raw) = optional_text(value, "pipelineId", 32)? else {
+        return Ok(None);
+    };
+    if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(AppError::BadRequest(
+            "field `pipelineId` must be a positive integer".to_string(),
+        ));
+    }
+    let id = raw.parse::<i64>().map_err(|_| {
+        AppError::BadRequest("field `pipelineId` must be a positive integer".to_string())
+    })?;
+    if id <= 0 {
+        return Err(AppError::BadRequest(
+            "field `pipelineId` must be a positive integer".to_string(),
+        ));
+    }
+    Ok(Some(id))
 }
 
 fn required_text(value: Option<String>, field: &str, max_chars: usize) -> Result<String, AppError> {
@@ -547,6 +717,50 @@ mod tests {
             parse_commit_sha(None),
             Err(AppError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn pipeline_id_accepts_only_positive_integers() {
+        assert_eq!(
+            parse_pipeline_id(Some(" 9001 ".to_string())).unwrap(),
+            Some(9001)
+        );
+        assert_eq!(parse_pipeline_id(None).unwrap(), None);
+        assert_eq!(parse_pipeline_id(Some("  ".to_string())).unwrap(), None);
+        for raw in ["0", "-1", "12x", "+12"] {
+            assert!(
+                matches!(
+                    parse_pipeline_id(Some(raw.to_string())),
+                    Err(AppError::BadRequest(_))
+                ),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_request_iid_accepts_glab_prefix_and_rejects_non_positive_values() {
+        assert_eq!(parse_merge_request_iid("42").unwrap(), 42);
+        assert_eq!(parse_merge_request_iid(" !42 ").unwrap(), 42);
+        for raw in ["0", "-1", "abc", "!", "4.2"] {
+            assert!(
+                matches!(parse_merge_request_iid(raw), Err(AppError::BadRequest(_))),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn project_page_url_appends_slug_to_public_base_path() {
+        assert_eq!(
+            project_page_url(Some("https://ferrumq.example.com/base"), "core-api"),
+            Some("https://ferrumq.example.com/base/projects/core-api".to_string())
+        );
+        assert_eq!(
+            project_page_url(Some("https://ferrumq.example.com/"), "core-api"),
+            Some("https://ferrumq.example.com/projects/core-api".to_string())
+        );
+        assert_eq!(project_page_url(None, "core-api"), None);
     }
 
     #[test]

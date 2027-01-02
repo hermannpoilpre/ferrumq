@@ -15,7 +15,7 @@ use crate::engine::glob_matcher::GlobMatcher;
 use crate::error::AppError;
 use crate::models::project::ProjectRecord;
 use crate::models::scan::ScanSummaryRecord;
-use crate::scm::normalize_project_path;
+use crate::scm::{normalize_project_path, ScmProvider};
 
 const DEFAULT_SCAN_HISTORY_LIMIT: i64 = 50;
 const MAX_SCAN_HISTORY_LIMIT: i64 = 200;
@@ -34,6 +34,7 @@ pub struct ProjectResponse {
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Vec<String>,
     pub coverage_exclusions: Vec<String>,
+    pub scm_mr_decoration_enabled: bool,
 }
 
 impl ProjectResponse {
@@ -47,6 +48,7 @@ impl ProjectResponse {
             quality_gate_id: project.quality_gate_id.clone(),
             analysis_exclusions: project.analysis_patterns(),
             coverage_exclusions: project.coverage_patterns(),
+            scm_mr_decoration_enabled: project.scm_mr_decoration_enabled,
         }
     }
 }
@@ -180,6 +182,7 @@ pub struct UpdateProjectPayload {
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Option<Vec<String>>,
     pub coverage_exclusions: Option<Vec<String>>,
+    pub scm_mr_decoration_enabled: Option<bool>,
 }
 
 fn validate_exclusions(
@@ -336,6 +339,23 @@ pub async fn update_project(
         Some(patterns) => validate_exclusions("coverageExclusions", Some(patterns))?,
         None => project.coverage_exclusions.clone(),
     };
+    let scm_mr_decoration_enabled = payload
+        .scm_mr_decoration_enabled
+        .unwrap_or(project.scm_mr_decoration_enabled);
+    if scm_mr_decoration_enabled {
+        if !project.scm_mr_decoration_enabled
+            && state.scm.as_ref().map(|client| client.provider()) != Some(ScmProvider::GitLab)
+        {
+            return Err(AppError::BadRequest(
+                "field `scmMrDecorationEnabled` requires a configured GitLab SCM".to_string(),
+            ));
+        }
+        if scm_project_path.is_none() {
+            return Err(AppError::BadRequest(
+                "field `scmMrDecorationEnabled` requires `scmProjectPath`".to_string(),
+            ));
+        }
+    }
 
     let updated = state
         .db
@@ -346,6 +366,7 @@ pub async fn update_project(
                 quality_gate_id,
                 analysis_exclusions,
                 coverage_exclusions,
+                scm_mr_decoration_enabled,
             },
         )
         .await

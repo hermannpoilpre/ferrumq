@@ -50,12 +50,19 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
+    if config.public_url.is_none() {
+        tracing::warn!(
+            "FERRUMQ_PUBLIC_URL is not set; GitLab commit statuses will not link back to FerrumQ"
+        );
+    }
+
     let addr = config.bind_addr();
     let state = AppState {
         db: database,
         ingest_token: config.ingest_token,
         admin_auth,
         scm,
+        public_url: config.public_url,
     };
     let listener = TcpListener::bind(addr)
         .await

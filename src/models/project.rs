@@ -12,6 +12,7 @@ pub struct ProjectRecord {
     pub quality_gate_id: Option<String>,
     pub analysis_exclusions: Option<Json<Vec<String>>>,
     pub coverage_exclusions: Option<Json<Vec<String>>>,
+    pub scm_mr_decoration_enabled: bool,
 }
 
 impl ProjectRecord {

@@ -18,6 +18,8 @@ pub enum ConfigError {
     MissingScmUrl,
     #[error("invalid FERRUMQ_SCM_URL value `{0}`: expected an absolute http(s) URL without credentials, query or fragment")]
     InvalidScmUrl(String),
+    #[error("invalid FERRUMQ_PUBLIC_URL value `{0}`: expected an absolute http(s) URL without credentials, query or fragment")]
+    InvalidPublicUrl(String),
 }
 
 /// Runtime configuration loaded from `FERRUMQ_*` environment variables.
@@ -30,6 +32,8 @@ pub struct Config {
     pub scm_type: Option<String>,
     pub scm_url: Option<String>,
     pub scm_token: Option<String>,
+    /// Base URL used to link GitLab commit statuses to FerrumQ pages.
+    pub public_url: Option<String>,
     pub admin_user: Option<String>,
     pub admin_password: Option<String>,
 }
@@ -44,6 +48,7 @@ impl fmt::Debug for Config {
             .field("scm_type", &self.scm_type)
             .field("scm_url", &self.scm_url)
             .field("scm_token", &redacted(&self.scm_token))
+            .field("public_url", &self.public_url)
             .field("admin_user", &self.admin_user)
             .field("admin_password", &redacted(&self.admin_password))
             .finish()
@@ -89,6 +94,9 @@ impl Config {
         if scm_type.is_some() && scm_url.is_none() {
             return Err(ConfigError::MissingScmUrl);
         }
+        let public_url = read(get("FERRUMQ_PUBLIC_URL"))
+            .map(|raw| validate_public_url(&raw))
+            .transpose()?;
 
         Ok(Self {
             database_url,
@@ -97,6 +105,7 @@ impl Config {
             scm_type,
             scm_url,
             scm_token: read(get("FERRUMQ_SCM_TOKEN")),
+            public_url,
             admin_user: read(get("FERRUMQ_ADMIN_USER")),
             // Passwords may legitimately contain leading or trailing spaces.
             admin_password: get("FERRUMQ_ADMIN_PASSWORD").filter(|value| !value.is_empty()),
@@ -129,6 +138,25 @@ fn validate_scm_url(raw: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+fn validate_public_url(raw: &str) -> Result<String, ConfigError> {
+    let mut url =
+        reqwest::Url::parse(raw).map_err(|_| ConfigError::InvalidPublicUrl(raw.to_string()))?;
+    let invalid = !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some();
+    if invalid {
+        return Err(ConfigError::InvalidPublicUrl(raw.to_string()));
+    }
+    if url.path().len() > 1 && url.path().ends_with('/') {
+        let trimmed = url.path().trim_end_matches('/').to_string();
+        url.set_path(&trimmed);
+    }
+    Ok(url.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +179,7 @@ mod tests {
         assert_eq!(config.scm_type, None);
         assert_eq!(config.scm_url, None);
         assert_eq!(config.scm_token, None);
+        assert_eq!(config.public_url, None);
         assert_eq!(config.admin_user, None);
         assert_eq!(config.admin_password, None);
     }
@@ -167,6 +196,7 @@ mod tests {
             ("FERRUMQ_SCM_TYPE", "GitLab"),
             ("FERRUMQ_SCM_URL", "https://gitlab.example.com"),
             ("FERRUMQ_SCM_TOKEN", "glpat-123"),
+            ("FERRUMQ_PUBLIC_URL", "https://ferrumq.example.com/base/"),
             ("FERRUMQ_ADMIN_USER", "admin"),
             ("FERRUMQ_ADMIN_PASSWORD", "hunter2"),
         ])
@@ -184,6 +214,10 @@ mod tests {
             Some("https://gitlab.example.com")
         );
         assert_eq!(config.scm_token.as_deref(), Some("glpat-123"));
+        assert_eq!(
+            config.public_url.as_deref(),
+            Some("https://ferrumq.example.com/base")
+        );
         assert_eq!(config.admin_user.as_deref(), Some("admin"));
         assert_eq!(config.admin_password.as_deref(), Some("hunter2"));
     }
@@ -236,6 +270,20 @@ mod tests {
         ] {
             let error = config_from(&[("FERRUMQ_SCM_URL", raw)]).unwrap_err();
             assert_eq!(error, ConfigError::InvalidScmUrl(raw.to_string()));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_public_urls() {
+        for raw in [
+            "not-a-url",
+            "ftp://ferrumq.example.com",
+            "https://user:pass@ferrumq.example.com",
+            "https://ferrumq.example.com?token=secret",
+            "https://ferrumq.example.com#fragment",
+        ] {
+            let error = config_from(&[("FERRUMQ_PUBLIC_URL", raw)]).unwrap_err();
+            assert_eq!(error, ConfigError::InvalidPublicUrl(raw.to_string()));
         }
     }
 

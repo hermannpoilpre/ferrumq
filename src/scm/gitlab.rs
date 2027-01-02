@@ -2,10 +2,10 @@
 
 use reqwest::header::ACCEPT;
 use reqwest::{Client, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::client::{apply_header, response_text, url_with_segments};
-use super::{BlameRange, ScmError, SourceFile};
+use super::{BlameRange, MergeRequestInfo, ScmError, SourceFile};
 
 #[derive(Debug, Deserialize)]
 struct CompareResponse {
@@ -49,6 +49,28 @@ struct BlameCommit {
     committed_date: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct CommitStatusPayload<'a> {
+    pub state: &'a str,
+    pub name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f64>,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub ref_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pipeline_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MergeRequestResponse {
+    state: String,
+    sha: String,
+}
+
 pub(crate) async fn compare(
     http: &Client,
     base_url: &Url,
@@ -80,6 +102,74 @@ pub(crate) async fn compare(
     let payload: CompareResponse = serde_json::from_str(&body)
         .map_err(|error| ScmError::Decode(format!("invalid GitLab compare response: {error}")))?;
     render_compare(payload)
+}
+
+pub(crate) async fn fetch_merge_request(
+    http: &Client,
+    base_url: &Url,
+    token: Option<&str>,
+    project_path: &str,
+    iid: i64,
+) -> Result<MergeRequestInfo, ScmError> {
+    let iid = iid.to_string();
+    let url = url_with_segments(
+        base_url,
+        &[
+            "api",
+            "v4",
+            "projects",
+            project_path,
+            "merge_requests",
+            &iid,
+        ],
+    )?;
+    let request = http.get(url).header(ACCEPT, "application/json");
+    let request = apply_header(request, "PRIVATE-TOKEN", token.map(str::to_string))?;
+    let response = request.send().await?;
+    let body = response_text(
+        response,
+        &format!("GitLab merge request !{iid} for `{project_path}`"),
+    )
+    .await?;
+    let payload: MergeRequestResponse = serde_json::from_str(&body)
+        .map_err(|error| ScmError::Decode(format!("invalid GitLab merge request: {error}")))?;
+    Ok(MergeRequestInfo {
+        state: payload.state,
+        sha: payload.sha,
+    })
+}
+
+pub(crate) async fn create_commit_status(
+    http: &Client,
+    base_url: &Url,
+    token: Option<&str>,
+    project_path: &str,
+    commit_sha: &str,
+    payload: &CommitStatusPayload<'_>,
+) -> Result<(), ScmError> {
+    let url = url_with_segments(
+        base_url,
+        &[
+            "api",
+            "v4",
+            "projects",
+            project_path,
+            "statuses",
+            commit_sha,
+        ],
+    )?;
+    let request = http
+        .post(url)
+        .header(ACCEPT, "application/json")
+        .json(payload);
+    let request = apply_header(request, "PRIVATE-TOKEN", token.map(str::to_string))?;
+    let response = request.send().await?;
+    response_text(
+        response,
+        &format!("GitLab statuses for `{commit_sha}` in `{project_path}`"),
+    )
+    .await?;
+    Ok(())
 }
 
 fn render_compare(payload: CompareResponse) -> Result<String, ScmError> {

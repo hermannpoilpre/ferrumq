@@ -7,8 +7,8 @@ use reqwest::header::HeaderValue;
 use reqwest::{Client, RequestBuilder, Response, Url};
 
 use super::{
-    gitea, github, gitlab, normalize_project_path, normalize_source_path, ScmError, ScmProvider,
-    SourceFile,
+    gitea, github, gitlab, normalize_project_path, normalize_source_path, CommitStatusUpdate,
+    MergeRequestInfo, ScmError, ScmProvider, SourceFile, FERRUMQ_COMMIT_STATUS_NAME,
 };
 use crate::config::Config;
 
@@ -152,6 +152,86 @@ impl ScmClient {
         }
     }
 
+    /// Fetches merge request metadata to verify its state and current head.
+    pub async fn fetch_merge_request(
+        &self,
+        project_path: &str,
+        iid: i64,
+    ) -> Result<MergeRequestInfo, ScmError> {
+        if self.provider != ScmProvider::GitLab {
+            return Err(ScmError::Config(
+                "merge request decoration is only supported with GitLab".to_string(),
+            ));
+        }
+        if iid <= 0 {
+            return Err(ScmError::Config(
+                "merge request IID must be a positive integer".to_string(),
+            ));
+        }
+        let project_path =
+            normalize_project_path(Some(self.provider), project_path).map_err(ScmError::Config)?;
+        gitlab::fetch_merge_request(
+            &self.http,
+            &self.base_url,
+            self.token.as_deref(),
+            &project_path,
+            iid,
+        )
+        .await
+    }
+
+    /// Publishes a commit status to GitLab.
+    pub async fn publish_commit_status(
+        &self,
+        update: CommitStatusUpdate<'_>,
+    ) -> Result<(), ScmError> {
+        if self.provider != ScmProvider::GitLab {
+            return Err(ScmError::Config(
+                "commit status publication is only supported with GitLab".to_string(),
+            ));
+        }
+        let project_path = normalize_project_path(Some(self.provider), update.project_path)
+            .map_err(ScmError::Config)?;
+        let commit_sha = normalize_ref("commit", update.commit_sha)?;
+        let ref_name = update
+            .ref_name
+            .map(|raw| normalize_ref("branch", raw))
+            .transpose()?;
+        let description = normalize_status_description(update.description)?;
+        let target_url = normalize_target_url(update.target_url)?;
+        if let Some(coverage) = update.coverage {
+            if !coverage.is_finite() || !(0.0..=100.0).contains(&coverage) {
+                return Err(ScmError::Config(
+                    "commit status coverage must be between 0 and 100".to_string(),
+                ));
+            }
+        }
+        if matches!(update.pipeline_id, Some(id) if id <= 0) {
+            return Err(ScmError::Config(
+                "commit status pipeline ID must be a positive integer".to_string(),
+            ));
+        }
+
+        let payload = gitlab::CommitStatusPayload {
+            state: update.state.as_str(),
+            name: FERRUMQ_COMMIT_STATUS_NAME,
+            description: description.as_deref(),
+            target_url: target_url.as_deref(),
+            coverage: update.coverage,
+            ref_name: ref_name.as_deref(),
+            pipeline_id: update.pipeline_id,
+        };
+        gitlab::create_commit_status(
+            &self.http,
+            &self.base_url,
+            self.token.as_deref(),
+            &project_path,
+            &commit_sha,
+            &payload,
+        )
+        .await
+    }
+
     /// Fetches a raw source file and optional git-blame annotations for the
     /// given commit.
     pub async fn fetch_source(
@@ -202,6 +282,45 @@ impl ScmClient {
             }
         }
     }
+}
+
+fn normalize_status_description(raw: Option<&str>) -> Result<Option<String>, ScmError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 255 || trimmed.chars().any(|character| character.is_control()) {
+        return Err(ScmError::Config(
+            "commit status description is invalid".to_string(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn normalize_target_url(raw: Option<&str>) -> Result<Option<String>, ScmError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|error| ScmError::Config(format!("invalid commit status target URL: {error}")))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(ScmError::Config(
+            "commit status target URL must be an absolute http(s) URL without credentials"
+                .to_string(),
+        ));
+    }
+    Ok(Some(parsed.to_string()))
 }
 
 fn normalize_ref(name: &str, raw: &str) -> Result<String, ScmError> {
@@ -321,6 +440,21 @@ mod tests {
                 "{raw:?}"
             );
         }
+    }
+
+    #[test]
+    fn validates_commit_status_inputs() {
+        assert_eq!(
+            normalize_status_description(Some("  running  ")).unwrap(),
+            Some("running".to_string())
+        );
+        assert!(normalize_status_description(Some("line\nbreak")).is_err());
+        assert_eq!(
+            normalize_target_url(Some("https://ferrumq.example.com/projects/core-api")).unwrap(),
+            Some("https://ferrumq.example.com/projects/core-api".to_string())
+        );
+        assert!(normalize_target_url(Some("ftp://ferrumq.example.com")).is_err());
+        assert!(normalize_target_url(Some("https://user:pass@ferrumq.example.com")).is_err());
     }
 
     #[test]
